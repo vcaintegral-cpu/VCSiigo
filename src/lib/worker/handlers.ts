@@ -19,7 +19,8 @@ export const HANDLERS: Record<string, Handler> = {
   "sync.maestros": async (job) => {
     if (!job.org_id) return { ok: false, error: "Falta org_id" };
     const resumen = await sincronizarMaestros(supabaseAdmin(), await siigoDeOrg(job.org_id), job.org_id);
-    return Object.values(resumen).some((v) => typeof v === "string") ? { ok: false, error: JSON.stringify(resumen) } : { ok: true };
+    const fallas = Object.fromEntries(Object.entries(resumen).filter(([, v]) => typeof v === "string"));
+    return Object.keys(fallas).length ? { ok: false, error: `Fallaron: ${JSON.stringify(fallas)}` } : { ok: true };
   },
 
   /** Sincronización nocturna incremental; si llegan documentos nuevos, re-encola la reconstrucción de reglas. */

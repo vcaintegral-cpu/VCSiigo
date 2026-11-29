@@ -68,3 +68,17 @@ describe("prueba de conexión", () => {
     expect(rutas.some((r) => r.startsWith("/v1/document-types"))).toBe(false);
   });
 });
+
+import { sincronizarTiposComprobante, TIPOS_COMPROBANTE } from "../src/lib/learning/train";
+describe("tipos de comprobante", () => {
+  it("pide cada clase con su parámetro type (sin él Siigo responde 400) y guarda las banderas en crudo", async () => {
+    const pedidos: string[] = [];
+    const siigo = { get: async (_ruta: string, q: any) => { pedidos.push(q?.type); return q?.type === "NC" ? [] : [{ id: 1, code: "1", name: "x", type: q.type, active: true, automatic_number: true }]; } };
+    const filas: any[] = [];
+    const db = { from: () => ({ upsert: async (f: any[]) => { filas.push(...f); return { error: null }; } }) };
+    const n = await sincronizarTiposComprobante(db as any, siigo as any, "org1");
+    expect(pedidos).toEqual([...TIPOS_COMPROBANTE]);
+    expect(n).toBe(TIPOS_COMPROBANTE.length - 1);
+    expect(filas[0]).toMatchObject({ org_id: "org1", siigo_id: "1", tipo: "FV", consecutivo_automatico: true, crudo: { active: true } });
+  });
+});

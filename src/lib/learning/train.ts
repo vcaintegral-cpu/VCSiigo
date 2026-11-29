@@ -146,6 +146,27 @@ export async function guardarReglas(
   return filas.length;
 }
 
+/** Clases de comprobante de Siigo. GET /v1/document-types EXIGE `type` (sin él responde 400). */
+export const TIPOS_COMPROBANTE = ["FV", "FC", "DS", "RC", "RP", "CC", "NC"] as const;
+
+/** Tipos de comprobante de todas las clases, con sus banderas en `crudo` (active, consecutive, cost_center, reteiva, reteica). */
+export async function sincronizarTiposComprobante(db: SupabaseClient, siigo: SiigoClient, orgId: string, ahora = new Date().toISOString()) {
+  let total = 0;
+  for (const clase of TIPOS_COMPROBANTE) {
+    const r: any = await siigo.get(SIIGO_ENDPOINTS.tiposComprobante, { type: clase });
+    const lista: Obj[] = Array.isArray(r) ? r : r?.results ?? [];
+    if (!lista.length) continue;
+    const filas = lista.map((x) => ({
+      org_id: orgId, siigo_id: String(x.id), codigo: x.code ?? null, nombre: x.name ?? null, tipo: x.type ?? clase,
+      consecutivo_automatico: x.automatic_number ?? null, crudo: x, // `active`, consecutivo y banderas quedan en crudo sincronizado_en: ahora,
+    }));
+    const { error } = await db.from("siigo_tipos_comprobante").upsert(filas, { onConflict: "org_id,siigo_id" });
+    if (error) throw new Error(error.message);
+    total += filas.length;
+  }
+  return total;
+}
+
 /** Sincroniza maestros (terceros, productos, impuestos, centros de costo, tipos de comprobante). */
 export async function sincronizarMaestros(db: SupabaseClient, siigo: SiigoClient, orgId: string) {
   const ahora = new Date().toISOString();
@@ -162,9 +183,6 @@ export async function sincronizarMaestros(db: SupabaseClient, siigo: SiigoClient
         siigo_id: String(x.id), nombre: x.name ?? null, tipo: x.type ?? null, porcentaje: x.percentage ?? null, activo: x.active ?? true }) },
     { tabla: "siigo_centros_costo", path: SIIGO_ENDPOINTS.centrosCosto, map: (x) => ({
         siigo_id: String(x.id), codigo: x.code ?? null, nombre: x.name ?? null, activo: x.active ?? true }) },
-    { tabla: "siigo_tipos_comprobante", path: SIIGO_ENDPOINTS.tiposComprobante, map: (x) => ({
-        siigo_id: String(x.id), codigo: x.code ?? null, nombre: x.name ?? null, tipo: x.type ?? null,
-        consecutivo_automatico: x.automatic_number ?? null }) },
   ];
   for (const j of jobs) {
     try {
@@ -179,6 +197,11 @@ export async function sincronizarMaestros(db: SupabaseClient, siigo: SiigoClient
     } catch (e: any) {
       resumen[j.tabla] = `error: ${e?.message ?? e}`;
     }
+  }
+  try {
+    resumen.siigo_tipos_comprobante = await sincronizarTiposComprobante(db, siigo, orgId, ahora);
+  } catch (e: any) {
+    resumen.siigo_tipos_comprobante = `error: ${e?.message ?? e}`;
   }
   // La API de Siigo NO expone el PUC: se obtiene del balance de prueba (Excel) o de la carga manual.
   return resumen;
