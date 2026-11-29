@@ -13,7 +13,7 @@ const NOMBRES: Record<string, string> = {
 };
 
 export function PanelSiigo({ org }: { org: Org }) {
-  const [f, setF] = useState({ username: "", accessKey: "", partnerId: "" });
+  const [f, setF] = useState({ username: "", accessKey: "" });
   const [desde, setDesde] = useState(`${new Date().getFullYear() - 1}-01-01`);
   const [msg, setMsg] = useState<string>("");
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -54,11 +54,11 @@ export function PanelSiigo({ org }: { org: Org }) {
       {org.rol === "admin" && (
         <div className="space-y-2">
           <h3 className="text-sm font-medium">1. Conexión con Siigo (solo lectura por ahora)</h3>
-          <div className="grid gap-2 sm:grid-cols-3">
+          <div className="grid gap-2 sm:grid-cols-2">
             <input className="rounded border p-2" placeholder="Usuario API Siigo" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} />
             <input className="rounded border p-2" placeholder="Access key" type="password" value={f.accessKey} onChange={(e) => setF({ ...f, accessKey: e.target.value })} />
-            <input className="rounded border p-2" placeholder="Partner-Id" value={f.partnerId} onChange={(e) => setF({ ...f, partnerId: e.target.value })} />
           </div>
+          <p className="text-xs text-gray-500">El Partner-Id lo define el servidor (igual para todas las empresas).</p>
           <button disabled={busy} onClick={probar} className="rounded bg-black px-3 py-2 text-white disabled:opacity-50">Guardar y probar conexión</button>
         </div>
       )}

@@ -134,3 +134,17 @@ describe("programador nocturno (hora de Colombia, UTC-5)", () => {
     expect(diaLocal(new Date("2026-11-27T03:00:00Z"))).toBe("2026-11-26"); // 22:00 del 26
   });
 });
+
+import { empresasPorProgramar } from "../src/lib/worker/scheduler";
+describe("qué empresas programa el worker de noche", () => {
+  const noche = new Date("2026-11-30T04:00:00Z"); // 23:00 en Bogotá
+  const cfgs = [{ org_id: "A" }, { org_id: "B" }, { org_id: "C" }];
+  it("solo las que tienen credenciales y no tienen ya el trabajo de hoy", () => {
+    const dia = "2026-11-29";
+    expect(empresasPorProgramar(cfgs, new Set(["A", "C"]), new Set([`sync:C:${dia}`]), noche)).toEqual(["A"]);
+  });
+  it("nada si no hay credenciales o es de día", () => {
+    expect(empresasPorProgramar(cfgs, new Set(), new Set(), noche)).toEqual([]);
+    expect(empresasPorProgramar(cfgs, new Set(["A"]), new Set(), new Date("2026-11-30T17:00:00Z"))).toEqual([]);
+  });
+});
