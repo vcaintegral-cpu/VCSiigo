@@ -210,10 +210,16 @@ export class SiigoClient {
     return { ok: true, tiposComprobante: r.results.length };
   }
 
-  private async throttle() {
-    const wait = this.lastCall + this.cfg.minIntervalMs - Date.now();
-    if (wait > 0) await sleep(wait);
-    this.lastCall = Date.now();
+  /** Serializa las peticiones de ESTE cliente: nunca dos a la vez dentro del intervalo mínimo (trabajos concurrentes de la misma empresa). */
+  private gate: Promise<void> = Promise.resolve();
+  private throttle(): Promise<void> {
+    const turno = this.gate.then(async () => {
+      const wait = this.lastCall + this.cfg.minIntervalMs - Date.now();
+      if (wait > 0) await sleep(wait);
+      this.lastCall = Date.now();
+    });
+    this.gate = turno.catch(() => undefined);
+    return turno;
   }
 }
 

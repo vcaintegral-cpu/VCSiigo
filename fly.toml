@@ -1,20 +1,15 @@
 # Cambie "vcsiigo-core" por un nombre único (fly launch --no-deploy --copy-config lo ajusta).
-app = "vcsiigo-core"
+app = "vcintegral-siigo"
 primary_region = "mia"   # Miami: la región más cercana a Colombia con certeza; verifique si hay "bog" en su cuenta
 
 [build]
   dockerfile = "Dockerfile"
-  [build.args]
-    # Valores PÚBLICOS (van al navegador). Reemplácelos por los de su proyecto Supabase.
-    NEXT_PUBLIC_SUPABASE_URL = "https://REEMPLAZAR.supabase.co"
-    NEXT_PUBLIC_SUPABASE_ANON_KEY = "REEMPLAZAR"
+  # NEXT_PUBLIC_SUPABASE_URL y NEXT_PUBLIC_SUPABASE_ANON_KEY se pasan como --build-arg desde GitHub Actions
+  # (variables del repositorio) o a mano:  fly deploy --ha=false --build-arg NEXT_PUBLIC_SUPABASE_URL=... --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=...
+  # En tiempo de ejecución (web y worker) llegan como secretos de Fly (fly secrets set ...).
 
 [env]
   PORT = "3000"
-  # Públicos. El worker los lee en tiempo de ejecución (deben coincidir con build.args).
-  NEXT_PUBLIC_SUPABASE_URL = "https://REEMPLAZAR.supabase.co"
-  NEXT_PUBLIC_SUPABASE_ANON_KEY = "REEMPLAZAR"
-  SIIGO_PARTNER_ID = "REEMPLAZAR"   # nombre de su aplicación (3-100 letras/números, sin espacios), igual para todas las empresas
 
 [http_service]
   internal_port = 3000

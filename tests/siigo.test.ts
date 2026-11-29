@@ -36,3 +36,19 @@ describe("SiigoClient", () => {
     expect(n).toBe(5);
   });
 });
+
+describe("ritmo de peticiones", () => {
+  it("peticiones concurrentes se espacian al menos el intervalo mínimo", async () => {
+    const marcas: number[] = [];
+    const f = vi.fn(async (url: any) => {
+      if (String(url).endsWith("/auth")) return json({ access_token: "t", expires_in: 86400 });
+      marcas.push(Date.now());
+      return json({ results: [], pagination: { total_results: 0 } });
+    });
+    const c = new SiigoClient({ username: "u", accessKey: "k", partnerId: "p", minIntervalMs: 60, fetchImpl: f as any });
+    await Promise.all([c.get("/v1/a"), c.get("/v1/b"), c.get("/v1/c")]);
+    expect(marcas).toHaveLength(3);
+    expect(marcas[1]! - marcas[0]!).toBeGreaterThanOrEqual(50);
+    expect(marcas[2]! - marcas[1]!).toBeGreaterThanOrEqual(50);
+  });
+});
