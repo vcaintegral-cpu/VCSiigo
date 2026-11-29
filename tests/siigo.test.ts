@@ -52,3 +52,19 @@ describe("ritmo de peticiones", () => {
     expect(marcas[2]! - marcas[1]!).toBeGreaterThanOrEqual(50);
   });
 });
+
+describe("prueba de conexión", () => {
+  it("usa un endpoint que no exige parámetros (document-types sin type da 400)", async () => {
+    const rutas: string[] = [];
+    const f = vi.fn(async (url: any) => {
+      const u = new URL(String(url));
+      if (u.pathname === "/auth") return json({ access_token: "t", expires_in: 86400 });
+      rutas.push(u.pathname + u.search);
+      if (u.pathname === "/v1/document-types" && !u.searchParams.get("type")) return json({ Status: 400 }, 400);
+      return json({ results: [{ id: 1 }], pagination: { total_results: 1 } });
+    });
+    const c = new SiigoClient({ username: "u", accessKey: "k", partnerId: "p", minIntervalMs: 0, fetchImpl: f as any });
+    await expect(c.probar()).resolves.toMatchObject({ ok: true, impuestos: 1 });
+    expect(rutas.some((r) => r.startsWith("/v1/document-types"))).toBe(false);
+  });
+});

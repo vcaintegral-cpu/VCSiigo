@@ -204,10 +204,11 @@ export class SiigoClient {
   }
 
   /** Prueba de conexión: autentica y pide 1 registro de un maestro liviano. */
-  async probar(): Promise<{ ok: true; tiposComprobante: number }> {
+  async probar(): Promise<{ ok: true; impuestos: number }> {
     await this.getToken(true);
-    const r = await this.page(SIIGO_ENDPOINTS.tiposComprobante, 1, {}, 25);
-    return { ok: true, tiposComprobante: r.results.length };
+    // OJO: GET /v1/document-types EXIGE el parámetro `type` (sin él responde 400). Los impuestos no piden parámetros.
+    const r = await this.page(SIIGO_ENDPOINTS.impuestos, 1, {}, 25);
+    return { ok: true, impuestos: r.results.length };
   }
 
   /** Serializa las peticiones de ESTE cliente: nunca dos a la vez dentro del intervalo mínimo (trabajos concurrentes de la misma empresa). */
