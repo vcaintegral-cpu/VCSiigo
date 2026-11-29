@@ -1,0 +1,29 @@
+# Cambie "vcsiigo-core" por un nombre único (fly launch --no-deploy --copy-config lo ajusta).
+app = "vcintegral-siigo"
+primary_region = "mia"   # Miami: la región más cercana a Colombia con certeza; verifique si hay "bog" en su cuenta
+
+[build]
+  dockerfile = "Dockerfile"
+  # NEXT_PUBLIC_SUPABASE_URL y NEXT_PUBLIC_SUPABASE_ANON_KEY se pasan como --build-arg desde GitHub Actions
+  # (variables del repositorio) o a mano:  fly deploy --ha=false --build-arg NEXT_PUBLIC_SUPABASE_URL=... --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=...
+  # En tiempo de ejecución (web y worker) llegan como secretos de Fly (fly secrets set ...).
+
+[env]
+  PORT = "3000"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "off"     # 24 h: la máquina nunca se duerme
+  auto_start_machines = true
+  min_machines_running = 1
+  [[http_service.checks]]
+    grace_period = "45s"
+    interval = "30s"
+    method = "GET"
+    path = "/api/salud"
+    timeout = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

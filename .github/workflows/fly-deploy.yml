@@ -1,0 +1,21 @@
+name: Desplegar en Fly.io
+on:
+  push:
+    branches: [main]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    concurrency: deploy-group
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Verificar configuración
+        run: |
+          test -n "${{ vars.NEXT_PUBLIC_SUPABASE_URL }}" || { echo "Falta la variable NEXT_PUBLIC_SUPABASE_URL del repositorio"; exit 1; }
+          test -n "${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}" || { echo "Falta la variable NEXT_PUBLIC_SUPABASE_ANON_KEY del repositorio"; exit 1; }
+      - run: >
+          flyctl deploy --remote-only --ha=false
+          --build-arg NEXT_PUBLIC_SUPABASE_URL=${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

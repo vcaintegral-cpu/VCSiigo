@@ -7,7 +7,10 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 
 /** Guarda (cifradas) las credenciales Siigo de una organización y prueba la conexión. Solo admin. */
 export async function POST(req: Request) {
-  const { orgId, username, accessKey, partnerId, baseUrl } = await req.json();
+  const body = await req.json();
+  const { orgId, username, accessKey, baseUrl } = body;
+  // Siigo pide el MISMO Partner-Id para todas las empresas: manda el configurado en el servidor.
+  const partnerId = process.env.SIIGO_PARTNER_ID || body.partnerId;
   if (!orgId || !username || !accessKey || !partnerId) {
     return NextResponse.json({ error: "orgId, username, accessKey y partnerId son obligatorios" }, { status: 400 });
   }

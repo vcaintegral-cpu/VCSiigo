@@ -204,16 +204,23 @@ export class SiigoClient {
   }
 
   /** Prueba de conexión: autentica y pide 1 registro de un maestro liviano. */
-  async probar(): Promise<{ ok: true; tiposComprobante: number }> {
+  async probar(): Promise<{ ok: true; impuestos: number }> {
     await this.getToken(true);
-    const r = await this.page(SIIGO_ENDPOINTS.tiposComprobante, 1, {}, 25);
-    return { ok: true, tiposComprobante: r.results.length };
+    // OJO: GET /v1/document-types EXIGE el parámetro `type` (sin él responde 400). Los impuestos no piden parámetros.
+    const r = await this.page(SIIGO_ENDPOINTS.impuestos, 1, {}, 25);
+    return { ok: true, impuestos: r.results.length };
   }
 
-  private async throttle() {
-    const wait = this.lastCall + this.cfg.minIntervalMs - Date.now();
-    if (wait > 0) await sleep(wait);
-    this.lastCall = Date.now();
+  /** Serializa las peticiones de ESTE cliente: nunca dos a la vez dentro del intervalo mínimo (trabajos concurrentes de la misma empresa). */
+  private gate: Promise<void> = Promise.resolve();
+  private throttle(): Promise<void> {
+    const turno = this.gate.then(async () => {
+      const wait = this.lastCall + this.cfg.minIntervalMs - Date.now();
+      if (wait > 0) await sleep(wait);
+      this.lastCall = Date.now();
+    });
+    this.gate = turno.catch(() => undefined);
+    return turno;
   }
 }
 
