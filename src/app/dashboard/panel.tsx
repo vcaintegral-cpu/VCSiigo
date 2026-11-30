@@ -10,6 +10,11 @@ type Metricas = {
   peoresTerceros?: { nit: string; lineas: number; errores: number }[];
   erroresFrecuentes?: { rol: string; cuentaBase4: string; tarifa: number | null; predicho: string; real: string; n: number }[];
 };
+type ResumenCompras = {
+  resumen: { borrador: number; listo: number; excepcion: number };
+  excepciones: { id: string; motivo: string; mensaje?: string; lineaNro?: number | null; opciones?: { valor: string; confianza: number; evidencia: number }[] | null; doc?: { nit?: string; numero?: string; proveedor?: string; fecha?: string; total?: number } }[];
+  avisosNotasCredito: { numero?: string; nit?: string; proveedor?: string; total?: number; fecha?: string }[];
+};
 type Job = { id: number; tipo: string; estado: string; intentos: number; ultimo_error: string | null; creado_en: string; terminado_en: string | null };
 
 const NOMBRES: Record<string, string> = {
@@ -19,6 +24,7 @@ const NOMBRES: Record<string, string> = {
   "sync.incremental": "Sincronización de novedades",
   "aprendizaje.reconstruir": "Reglas aprendidas",
   "backtest.ejecutar": "Medición de acierto (backtest)",
+  "compras.proponer": "Propuesta de compras (modo sombra)",
 };
 
 export function PanelSiigo({ org }: { org: Org }) {
@@ -27,6 +33,7 @@ export function PanelSiigo({ org }: { org: Org }) {
   const [msg, setMsg] = useState<string>("");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [busy, setBusy] = useState(false);
+  const [compras, setCompras] = useState<ResumenCompras | null>(null);
   const [bt, setBt] = useState<{ creado_en: string; metricas: Metricas } | null>(null);
 
   const cargar = useCallback(async () => {
@@ -34,6 +41,8 @@ export function PanelSiigo({ org }: { org: Org }) {
     if (r.ok) setJobs((await r.json()).jobs);
     const b = await fetch(`/api/backtest?orgId=${org.id}`);
     if (b.ok) setBt((await b.json()).backtest);
+    const c = await fetch(`/api/compras?orgId=${org.id}`);
+    if (c.ok) setCompras(await c.json());
   }, [org.id]);
   useEffect(() => {
     const inicial = setTimeout(cargar, 0);
@@ -54,6 +63,21 @@ export function PanelSiigo({ org }: { org: Org }) {
     const r = await fetch("/api/jobs", { method: "POST", body: JSON.stringify({ orgId: org.id, tipo, payload }) });
     const j = await r.json();
     setMsg(r.ok ? `Encolado: ${NOMBRES[tipo]}. El trabajador lo ejecuta en segundo plano; puede cerrar esta página.` : `No se encoló: ${j.error}`);
+    await cargar();
+    setBusy(false);
+  }
+
+  async function subirRecibidos(e: React.ChangeEvent<HTMLInputElement>) {
+    const archivo = e.target.files?.[0];
+    if (!archivo) return;
+    setBusy(true);
+    const fd = new FormData();
+    fd.append("orgId", org.id);
+    fd.append("archivo", archivo);
+    const r = await fetch("/api/ingesta/recibidos", { method: "POST", body: fd });
+    const j = await r.json();
+    setMsg(r.ok ? `RECIBIDOS leído: ${j.facturas} facturas (${j.nuevas} nuevas, ${j.yaCargadas} ya cargadas), ${j.notasCredito} notas crédito, ${j.pendientes} pendientes del procesador. Calculando propuestas…` : `No se pudo leer el archivo: ${j.error}`);
+    e.target.value = "";
     await cargar();
     setBusy(false);
   }
@@ -92,7 +116,44 @@ export function PanelSiigo({ org }: { org: Org }) {
         </div>
       )}
 
+      {puede && (
+        <div className="space-y-2">
+          <h3 className="text-sm font-medium">3. Compras desde el RECIBIDOS (modo sombra: no se envía nada a Siigo)</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <input type="file" accept=".xlsx,.xls" disabled={busy} onChange={subirRecibidos} className="text-sm" />
+            <button disabled={busy} onClick={() => encolar("compras.proponer")} className="rounded border px-3 py-2 text-sm disabled:opacity-50">Recalcular propuestas</button>
+          </div>
+        </div>
+      )}
+
       {msg && <p className="rounded bg-gray-100 p-2 text-sm">{msg}</p>}
+
+      {compras && (compras.resumen.listo + compras.resumen.excepcion + compras.resumen.borrador > 0 || compras.avisosNotasCredito.length > 0) && (
+        <div className="space-y-2 rounded border p-3 text-xs">
+          <h3 className="text-sm font-medium">Compras cargadas</h3>
+          <p>
+            <span className="text-green-700">{compras.resumen.listo} listas</span> · <span className="text-red-700">{compras.resumen.excepcion} con excepciones</span> · {compras.resumen.borrador} por calcular
+          </p>
+          {compras.avisosNotasCredito.length > 0 && (
+            <div className="rounded bg-amber-50 p-2">
+              <p className="font-medium text-amber-800">Aviso: {compras.avisosNotasCredito.length} nota(s) crédito de proveedor para registrar manualmente en Siigo (para que todo cruce al 100 %)</p>
+              <ul className="mt-1 list-disc pl-4">{compras.avisosNotasCredito.map((n, i) => <li key={i}>{n.numero} · {n.proveedor ?? n.nit} · {n.fecha} · {n.total?.toLocaleString("es-CO")}</li>)}</ul>
+            </div>
+          )}
+          {compras.excepciones.length > 0 && (
+            <details open><summary className="cursor-pointer">Excepciones por revisar ({compras.excepciones.length})</summary>
+              <table className="mt-1 w-full text-left"><thead><tr className="text-gray-500"><th>Factura</th><th>Proveedor</th><th>Motivo</th><th>Detalle</th><th>Opciones</th></tr></thead><tbody>
+                {compras.excepciones.map((e) => (
+                  <tr key={e.id} className="border-t align-top">
+                    <td>{e.doc?.numero}</td><td>{e.doc?.proveedor ?? e.doc?.nit}</td><td>{e.motivo}</td>
+                    <td>{e.lineaNro ? `L${e.lineaNro}: ` : ""}{e.mensaje}</td>
+                    <td>{e.opciones?.map((o) => `${o.valor} (${Math.round(o.confianza * 100)}%, ${o.evidencia})`).join(" · ")}</td>
+                  </tr>
+                ))}</tbody></table>
+            </details>
+          )}
+        </div>
+      )}
 
       {bt && (
         <div className="space-y-2 rounded border bg-gray-50 p-3 text-xs">

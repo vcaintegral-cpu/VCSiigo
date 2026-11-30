@@ -538,3 +538,5 @@ drop policy if exists backtests_select on backtests;
 create policy backtests_select on backtests for select using (es_miembro(org_id));
 
 alter table empresa_config add column if not exists politica_impuestos jsonb;
+
+alter table empresa_config add column if not exists medio_pago_compras int;   -- p. ej. 3850 "Crédito proveedores"
