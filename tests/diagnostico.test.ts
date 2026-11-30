@@ -21,3 +21,26 @@ describe("formaHoja", () => {
     expect(f[3]).toEqual(["<string:8>", "11100501", "<string:10>", "<number>"]);
   });
 });
+
+import { enmascararCelda, formaTabla } from "../src/lib/diagnostico";
+describe("estructura de Excel sin datos", () => {
+  it("enmascara por tipo y nunca deja pasar valores", () => {
+    expect(enmascararCelda("900123456")).toBe("<digitos:9>");
+    expect(enmascararCelda("05/03/2026")).toBe("<fecha>");
+    expect(enmascararCelda("ACME SAS")).toBe("<texto:8>");
+    expect(enmascararCelda(1500000)).toBe("<entero>");
+    expect(enmascararCelda(12.5)).toBe("<decimal>");
+    expect(enmascararCelda("z".repeat(96))).toBe("<texto:96>");
+    expect(enmascararCelda("0123456789abcdef".repeat(6))).toBe("<cufe>");
+  });
+  it("detecta el encabezado, lo conserva y enmascara títulos y datos", () => {
+    const f = formaTabla([["REPORTE RECIBIDOS"], ["EMPRESA ACME SAS", null], ["900123456"],
+      ["NIT emisor", "Nombre emisor", "Prefijo", "Número", "Fecha", "Total"],
+      ["800111222", "PROVEEDOR UNO", "FE", 1234, "2026-03-05", 119000.5]]);
+    expect(f.fila_encabezado).toBe(4);
+    expect(f.encabezados).toEqual(["NIT emisor", "Nombre emisor", "Prefijo", "Número", "Fecha", "Total"]);
+    const txt = JSON.stringify(f);
+    expect(txt).not.toMatch(/ACME|PROVEEDOR UNO|800111222|900123456|119000/);
+    expect(f.muestra[0]).toEqual(["<digitos:9>", "<texto:13>", "<texto:2>", "<entero>", "<fecha>", "<decimal>"]);
+  });
+});
