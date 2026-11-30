@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { SIIGO_ENDPOINTS, type SiigoClient } from "../siigo";
 import { agregarReglas } from "./aggregate";
 import { lineasDeDocumento, nitDelDocumento } from "./extract";
+import { aprenderUmbral, observacionRetefuente, type ObsRetefuente } from "./retefuente";
 import type { LineaContable, ReglaCalculada, TipoDocumento } from "./types";
 
 type Obj = Record<string, any>;
@@ -98,6 +99,7 @@ export async function reconstruirReglas(db: SupabaseClient, orgId: string) {
   const lineas: LineaContable[] = [];
   let docs = 0;
   let sinCuenta = 0;
+  const obsRete = new Map<string, ObsRetefuente[]>(); // compras: base y retefuente aplicada, por proveedor
   for (const { recurso } of RECURSOS_HISTORICOS) {
     let desde = 0;
     for (;;) {
@@ -112,6 +114,10 @@ export async function reconstruirReglas(db: SupabaseClient, orgId: string) {
         const ls = lineasDeDocumento(recurso, r.crudo as Obj);
         for (const l of ls) { if (!l.cuenta && l.rol !== "iva" && !l.rol.startsWith("rete")) sinCuenta++; }
         lineas.push(...ls);
+        if (recurso === "compra") {
+          const o = observacionRetefuente(r.crudo as Obj), nit = nitDelDocumento(r.crudo as Obj);
+          if (o && nit) (obsRete.get(nit) ?? obsRete.set(nit, []).get(nit)!).push(o);
+        }
       }
       if (data.length < 1000) break;
       desde += 1000;
@@ -119,7 +125,18 @@ export async function reconstruirReglas(db: SupabaseClient, orgId: string) {
   }
   const reglas = agregarReglas(lineas);
   const guardadas = await guardarReglas(db, orgId, reglas, "historico", true);
-  return { documentos: docs, lineas: lineas.length, lineasSinCuenta: sinCuenta, reglas: guardadas };
+
+  // Umbrales de retefuente por proveedor (cuándo se aplica según la base del documento)
+  const umbrales = [...obsRete.entries()].flatMap(([nit, obs]) => { const u = aprenderUmbral(obs); return u ? [{ nit, u }] : []; });
+  await db.from("retefuente_umbrales").delete().eq("org_id", orgId);
+  for (const lote of chunk(umbrales, 500)) {
+    const { error } = await db.from("retefuente_umbrales").insert(lote.map(({ nit, u }) => ({
+      org_id: orgId, tercero_nit: nit, impuesto_id: u.impuestoId, tarifa: u.tarifa, umbral: u.umbral, max_no_aplicada: u.maxNoAplicada,
+      aplicadas: u.aplicadas, no_aplicadas: u.noAplicadas, violaciones: u.violaciones, consistente: u.consistente, motivo: u.motivo,
+    })));
+    if (error) throw new Error(error.message);
+  }
+  return { documentos: docs, lineas: lineas.length, lineasSinCuenta: sinCuenta, reglas: guardadas, umbralesRetefuente: umbrales.length };
 }
 
 /** Guarda reglas respetando las bloqueadas (fijadas por el contador). */

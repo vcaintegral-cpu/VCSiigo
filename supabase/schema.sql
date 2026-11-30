@@ -549,3 +549,25 @@ do $$ declare c record; begin
   alter table documentos_causacion add constraint documentos_estado_chk
     check (estado in ('borrador','propuesto','listo','enviando','enviado','verificado','diferencia','excepcion','descartado','ya_en_siigo'));
 end $$;
+
+-- ---------------------------------------------------------------------
+-- Umbrales de retefuente por proveedor (cuándo se aplica según la base del documento)
+-- ---------------------------------------------------------------------
+create table if not exists retefuente_umbrales (
+  org_id uuid not null references organizaciones(id) on delete cascade,
+  tercero_nit text not null,
+  impuesto_id text not null,
+  tarifa numeric(9,4),
+  umbral numeric(18,2) not null,
+  max_no_aplicada numeric(18,2),
+  aplicadas int not null,
+  no_aplicadas int not null,
+  violaciones int not null default 0,
+  consistente boolean not null,
+  motivo text,
+  actualizado_en timestamptz not null default now(),
+  primary key (org_id, tercero_nit)
+);
+alter table retefuente_umbrales enable row level security;
+drop policy if exists retefuente_umbrales_select on retefuente_umbrales;
+create policy retefuente_umbrales_select on retefuente_umbrales for select using (es_miembro(org_id));

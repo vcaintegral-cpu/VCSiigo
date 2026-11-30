@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PoliticaImpuestos } from "../learning/politica";
 import type { FacturaRecibida } from "../ingesta/recibidos";
 import { buscarCompraEnSiigo, indexarComprasSiigo, type CompraSiigo } from "./buscar";
+import type { UmbralRetefuente } from "../learning/retefuente";
 import { compararConSiigo } from "./comparar";
 import { indiceDesdeFilas, proponerCompra } from "./proponer";
 
@@ -41,8 +42,11 @@ export async function proponerComprasPendientes(db: SupabaseClient, orgId: strin
   const reglas: Record<string, any>[] = [];
   const terceros = new Set<string>();
   const comprasSiigo: CompraSiigo[] = [];
+  const umbralesRetefuente = new Map<string, UmbralRetefuente>();
   for (const lote of chunk(nits, 100)) {
     reglas.push(...(await leerTodo<Record<string, any>>((a, b) => db.from("reglas_contables").select("*").eq("org_id", orgId).eq("tipo_documento", "compra").in("tercero_nit", lote).order("id").range(a, b))));
+    const um = await leerTodo<any>((a, b) => db.from("retefuente_umbrales").select("*").eq("org_id", orgId).in("tercero_nit", lote).order("tercero_nit").range(a, b));
+    for (const x of um) umbralesRetefuente.set(String(x.tercero_nit), { impuestoId: String(x.impuesto_id), tarifa: x.tarifa == null ? null : Number(x.tarifa), umbral: Number(x.umbral), maxNoAplicada: x.max_no_aplicada == null ? null : Number(x.max_no_aplicada), aplicadas: x.aplicadas, noAplicadas: x.no_aplicadas, violaciones: x.violaciones, consistente: !!x.consistente, motivo: x.motivo ?? null });
     const t = await leerTodo<{ nit: string }>((a, b) => db.from("siigo_terceros").select("nit").eq("org_id", orgId).in("nit", lote).order("siigo_id").range(a, b));
     for (const x of t) terceros.add(String(x.nit));
     const d = await leerTodo<any>((a, b) => db.from("siigo_documentos").select("siigo_id,tercero_nit,fecha,total,pi:crudo->provider_invoice,items:crudo->items").eq("org_id", orgId).eq("tipo", "compra").in("tercero_nit", lote).gte("fecha", desdeFecha).order("siigo_id").range(a, b));
@@ -63,7 +67,7 @@ export async function proponerComprasPendientes(db: SupabaseClient, orgId: strin
     const factura = d.propuesta?.factura as FacturaRecibida | undefined;
     if (!factura) continue;
     const hallazgo = buscarCompraEnSiigo(factura, ixSiigo, usadas);
-    const p = proponerCompra({ factura, indice, config, puc, tercerosSiigo: terceros, duplicados: new Set(), yaEnSiigoExterno: !!hallazgo, nitEmpresa: org?.nit ?? undefined });
+    const p = proponerCompra({ factura, indice, config, puc, tercerosSiigo: terceros, duplicados: new Set(), yaEnSiigoExterno: !!hallazgo, umbralesRetefuente, nitEmpresa: org?.nit ?? undefined });
     await db.from("documentos_causacion").update({
       estado: p.estado, confianza: p.confianza, error: null,
       siigo_nombre: null,

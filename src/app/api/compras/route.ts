@@ -20,9 +20,10 @@ export async function GET(req: Request) {
     total: comps.length,
     coinciden: comps.filter((x) => x.c?.resultado === "coincide").length,
     autoCorrectas: comps.filter((x) => x.c?.autoCorrecto).length,
+    autoErradas: comps.filter((x) => x.c?.pasariaSola && x.c?.resultado === "difiere").length,
     difieren: comps.filter((x) => x.c?.resultado === "difiere").length,
     noComparables: comps.filter((x) => !x.c || x.c.resultado === "no_comparable").length,
-    diferencias: comps.filter((x) => x.c?.resultado === "difiere").slice(0, 15).map((x) => ({ nit: x.tercero_nit, numero: x.f?.numeroCompleto, proveedor: x.f?.emisorNombre, diferencias: x.c.diferencias })),
+    diferencias: comps.filter((x) => x.c?.resultado === "difiere").slice(0, 40).map((x) => ({ nit: x.tercero_nit, numero: x.f?.numeroCompleto, proveedor: x.f?.emisorNombre, pasariaSola: !!x.c.pasariaSola, diferencias: x.c.diferencias, siigo: x.c.siigoPorCuenta, propuesta: x.c.propuestaPorCuenta })),
   };
   // Estado de cada factura del archivo: ya en Siigo (y por qué vía se encontró) y las que NO se encontraron
   const { data: lst } = await db.from("documentos_causacion").select("estado,tercero_nit,fecha,total,f:propuesta->factura,c:propuesta->resultado->comparacion,m:propuesta->resultado->coincidenciaSiigo").eq("org_id", orgId).eq("tipo", "compra").in("estado", ["ya_en_siigo", "listo", "excepcion"]).order("fecha", { ascending: false }).limit(1000);

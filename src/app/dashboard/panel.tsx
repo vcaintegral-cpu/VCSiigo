@@ -12,7 +12,7 @@ type Metricas = {
 };
 type ResumenCompras = {
   resumen: { borrador: number; listo: number; excepcion: number };
-  yaEnSiigo?: { porNumero?: number; porValor?: number; total: number; coinciden: number; autoCorrectas: number; difieren: number; noComparables: number; diferencias: { nit?: string; numero?: string; proveedor?: string; diferencias: string[] }[] };
+  yaEnSiigo?: { autoErradas?: number; porNumero?: number; porValor?: number; total: number; coinciden: number; autoCorrectas: number; difieren: number; noComparables: number; diferencias: { nit?: string; numero?: string; proveedor?: string; pasariaSola?: boolean; diferencias: string[]; siigo?: Record<string, number>; propuesta?: Record<string, number> }[] };
   porMotivo?: Record<string, number>;
   yaEnSiigoLista?: { numero?: string; proveedor?: string; fecha?: string; total?: number; por?: string | null; resultado?: string | null }[];
   noEncontradasEnSiigo?: { numero?: string; proveedor?: string; fecha?: string; total?: number; estado?: string }[];
@@ -141,10 +141,10 @@ export function PanelSiigo({ org }: { org: Org }) {
           {compras.yaEnSiigo && compras.yaEnSiigo.total > 0 && (
             <div className="rounded bg-blue-50 p-2">
               <p className="font-medium text-blue-900">Ya contabilizadas en Siigo: {compras.yaEnSiigo.total}. Comparadas con lo que el motor habría propuesto:</p>
-              <p>{compras.yaEnSiigo.coinciden} coinciden ({Math.round((compras.yaEnSiigo.coinciden / Math.max(compras.yaEnSiigo.total - compras.yaEnSiigo.noComparables, 1)) * 100)}% de las comparables) · <b>{compras.yaEnSiigo.autoCorrectas} habrían pasado solas y correctas</b> · {compras.yaEnSiigo.difieren} difieren · {compras.yaEnSiigo.noComparables} no comparables (inventario)</p>
+              <p>{compras.yaEnSiigo.coinciden} coinciden ({Math.round((compras.yaEnSiigo.coinciden / Math.max(compras.yaEnSiigo.total - compras.yaEnSiigo.noComparables, 1)) * 100)}% de las comparables) · <b>{compras.yaEnSiigo.autoCorrectas} habrían pasado solas y correctas</b>{compras.yaEnSiigo.autoErradas ? <b className="text-red-700"> y {compras.yaEnSiigo.autoErradas} solas pero equivocadas</b> : null} · {compras.yaEnSiigo.difieren} difieren · {compras.yaEnSiigo.noComparables} no comparables (inventario)</p>
               {compras.yaEnSiigo.diferencias.length > 0 && (
                 <details><summary className="cursor-pointer">Dónde difiere ({compras.yaEnSiigo.diferencias.length})</summary>
-                  <ul className="mt-1 list-disc pl-4">{compras.yaEnSiigo.diferencias.map((d, i) => <li key={i}>{d.numero} · {d.proveedor ?? d.nit}: {d.diferencias.join("; ")}</li>)}</ul>
+                  <ul className="mt-1 list-disc pl-4">{compras.yaEnSiigo.diferencias.map((d, i) => <li key={i}>{d.numero} · {d.proveedor ?? d.nit}{d.pasariaSola ? " [habría pasado sola]" : ""}: {d.diferencias.join("; ")}{d.siigo ? <span className="text-gray-500"> · Siigo {Object.entries(d.siigo).map(([c, v]) => `${c}=${Math.round(v)}`).join(", ")} · propuesta {Object.entries(d.propuesta ?? {}).map(([c, v]) => `${c}=${Math.round(v)}`).join(", ")}</span> : null}</li>)}</ul>
                 </details>
               )}
             </div>
