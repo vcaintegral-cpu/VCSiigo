@@ -520,3 +520,18 @@ create index if not exists balance_tercero_nit_idx on balance_tercero(org_id, te
 alter table balance_tercero enable row level security;
 drop policy if exists balance_tercero_select on balance_tercero;
 create policy balance_tercero_select on balance_tercero for select using (es_miembro(org_id));
+
+-- ---------------------------------------------------------------------
+-- Backtesting: resultados de medir el acierto del motor con documentos ya contabilizados
+-- ---------------------------------------------------------------------
+create table if not exists backtests (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references organizaciones(id) on delete cascade,
+  creado_en timestamptz not null default now(),
+  corte date not null,
+  metricas jsonb not null
+);
+create index if not exists backtests_org_idx on backtests(org_id, creado_en desc);
+alter table backtests enable row level security;
+drop policy if exists backtests_select on backtests;
+create policy backtests_select on backtests for select using (es_miembro(org_id));
