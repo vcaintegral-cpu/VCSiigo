@@ -5,7 +5,7 @@
  * - Apagado limpio con SIGTERM (el hosting lo envía al desplegar).
  */
 import { supabaseAdmin } from "../src/lib/supabase/admin";
-import { HANDLERS, type Job } from "../src/lib/worker/handlers";
+import { encolarSiguiente, HANDLERS, type Job } from "../src/lib/worker/handlers";
 import { programar } from "../src/lib/worker/scheduler";
 
 const WORKER = `${process.env.HOSTNAME ?? "local"}-${process.pid}`;
@@ -24,9 +24,7 @@ async function ejecutar(job: Job) {
     if (!h) throw new Error(`Tipo de trabajo desconocido: ${job.tipo}`);
     const r = await h(job);
     if (r.ok) {
-      if (r.siguiente) {
-        await db.from("jobs").insert({ org_id: job.org_id, tipo: r.siguiente.tipo, payload: r.siguiente.payload, clave_unica: r.siguiente.clave ?? null });
-      }
+      if (r.siguiente) await encolarSiguiente(db, job, r.siguiente);
       await db.rpc("terminar_job", { p_id: job.id, p_ok: true });
     } else {
       await db.rpc("terminar_job", { p_id: job.id, p_ok: false, p_error: r.error.slice(0, 2000), p_reintentar_seg: r.reintentarSeg ?? 60 });

@@ -62,8 +62,20 @@ export const HANDLERS: Record<string, Handler> = {
     if (b.isOpen()) return { ok: false, error: "Disyuntor abierto para la empresa", reintentarSeg: Math.ceil(b.retryAfterMs() / 1000) };
     const d = await descargarHistorico(db, await siigoDeOrg(job.org_id), job.org_id, { desde: job.payload.desde, reiniciar: !!job.payload.reiniciar, presupuestoMs: 50_000 });
     b.record(!Object.values(d.porRecurso).some((r) => r.error && !r.completado));
-    if (!d.completo) return { ok: true, siguiente: { tipo: "entrenamiento.paso", payload: { desde: job.payload.desde }, clave: `entrenamiento:${job.org_id}` } };
+    // La clave única lleva el número de paso: el trabajo actual sigue "en curso" mientras encola el siguiente y, con la misma clave, el índice único lo rechazaría.
+    const paso = Number(job.payload.paso ?? 1) + 1;
+    if (!d.completo) return { ok: true, siguiente: { tipo: "entrenamiento.paso", payload: { desde: job.payload.desde, paso }, clave: `entrenamiento:${job.org_id}:${paso}` } };
     await reconstruirReglas(db, job.org_id);
     return { ok: true };
   },
 };
+
+/** Encola el trabajo que sigue. Si no se puede encolar, lanza error: el trabajo actual se reintenta en vez de cortar la cadena en silencio. */
+export async function encolarSiguiente(
+  db: { from: (t: string) => { insert: (fila: any) => PromiseLike<{ error: { message: string } | null }> } },
+  job: Pick<Job, "org_id">,
+  siguiente: { tipo: string; payload: Record<string, any>; clave?: string },
+) {
+  const { error } = await db.from("jobs").insert({ org_id: job.org_id, tipo: siguiente.tipo, payload: siguiente.payload, clave_unica: siguiente.clave ?? null });
+  if (error) throw new Error(`No se pudo encolar ${siguiente.tipo}: ${error.message}`);
+}
