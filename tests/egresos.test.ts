@@ -148,3 +148,15 @@ describe("qué empresas programa el worker de noche", () => {
     expect(empresasPorProgramar(cfgs, new Set(["A"]), new Set(), new Date("2026-11-30T17:00:00Z"))).toEqual([]);
   });
 });
+
+import { encolarSiguiente } from "../src/lib/worker/handlers";
+describe("cadena de trabajos", () => {
+  it("falla en voz alta si no puede encolar el siguiente (antes se perdía en silencio)", async () => {
+    const malo = { from: () => ({ insert: async () => ({ error: { message: "duplicate key" } }) }) };
+    await expect(encolarSiguiente(malo, { org_id: "o" }, { tipo: "entrenamiento.paso", payload: {}, clave: "k" })).rejects.toThrow(/No se pudo encolar/);
+    const insertados: any[] = [];
+    const bueno = { from: () => ({ insert: async (f: any) => { insertados.push(f); return { error: null }; } }) };
+    await encolarSiguiente(bueno, { org_id: "o" }, { tipo: "entrenamiento.paso", payload: { paso: 2 }, clave: "entrenamiento:o:2" });
+    expect(insertados[0]).toMatchObject({ org_id: "o", tipo: "entrenamiento.paso", clave_unica: "entrenamiento:o:2" });
+  });
+});
