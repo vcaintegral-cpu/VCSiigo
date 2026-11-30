@@ -12,6 +12,17 @@ export const breakerDe = (orgId: string) => breakers.get(orgId) ?? breakers.set(
 
 type Handler = (job: Job) => Promise<Resultado>;
 
+/** Reconstruye la memoria contable y deja constancia (documentos, líneas, reglas) en entrenamiento_corridas. */
+async function reconstruirYRegistrar(db: ReturnType<typeof supabaseAdmin>, orgId: string) {
+  const inicio = new Date().toISOString();
+  const r = await reconstruirReglas(db, orgId);
+  await db.from("entrenamiento_corridas").insert({
+    org_id: orgId, iniciada_en: inicio, finalizada_en: new Date().toISOString(), documentos_leidos: r.documentos,
+    lineas_analizadas: r.lineas, reglas_generadas: r.reglas, estado: "completada", detalle: { lineasSinCuenta: r.lineasSinCuenta },
+  });
+  return r;
+}
+
 /** Registro de manejadores. Cada tipo de trabajo es idempotente y reanudable. */
 export const HANDLERS: Record<string, Handler> = {
   "sistema.ping": async () => ({ ok: true }),
@@ -50,7 +61,7 @@ export const HANDLERS: Record<string, Handler> = {
 
   "aprendizaje.reconstruir": async (job) => {
     if (!job.org_id) return { ok: false, error: "Falta org_id" };
-    await reconstruirReglas(supabaseAdmin(), job.org_id);
+    await reconstruirYRegistrar(supabaseAdmin(), job.org_id);
     return { ok: true };
   },
 
@@ -65,7 +76,7 @@ export const HANDLERS: Record<string, Handler> = {
     // La clave única lleva el número de paso: el trabajo actual sigue "en curso" mientras encola el siguiente y, con la misma clave, el índice único lo rechazaría.
     const paso = Number(job.payload.paso ?? 1) + 1;
     if (!d.completo) return { ok: true, siguiente: { tipo: "entrenamiento.paso", payload: { desde: job.payload.desde, paso }, clave: `entrenamiento:${job.org_id}:${paso}` } };
-    await reconstruirReglas(db, job.org_id);
+    await reconstruirYRegistrar(db, job.org_id);
     return { ok: true };
   },
 };

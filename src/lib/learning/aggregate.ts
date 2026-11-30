@@ -2,6 +2,10 @@ import { calcularConfianza } from "./confidence";
 import type { LineaContable, ReglaCalculada } from "./types";
 
 const ROLES_CON_CONCEPTO = new Set(["gasto_costo", "ingreso", "activo"]);
+/** Roles cuya regla vale por su impuesto/tarifa aunque la línea no traiga cuenta contable. */
+const ROLES_DE_IMPUESTO = new Set(["iva", "retefuente", "reteica", "reteiva", "autorretencion", "impoconsumo"]);
+/** Una regla por concepto necesita al menos esta evidencia; con 1 sola observación es ruido y llena la tabla. */
+const MIN_EVIDENCIA_CONCEPTO = 2;
 
 function moda<T>(valores: T[]): T | null {
   if (!valores.length) return null;
@@ -45,6 +49,9 @@ export function agregarReglas(lineas: LineaContable[], hoy = new Date()): ReglaC
 
   for (const l of lineas) {
     if (!l.terceroNit) continue;
+    // Sin cuenta contable (líneas tipo Product de ventas/compras) no hay precedente de cuenta que aprender.
+    // Solo se conservan las líneas de impuesto, que valen por su `impuesto_id` y tarifa.
+    if (!l.cuenta && !(ROLES_DE_IMPUESTO.has(l.rol) && (l.impuestoId || l.tarifa != null))) continue;
     agregar(l, "");
     if (l.concepto && ROLES_CON_CONCEPTO.has(l.rol)) agregar(l, l.concepto);
   }
@@ -72,5 +79,5 @@ export function agregarReglas(lineas: LineaContable[], hoy = new Date()): ReglaC
       });
     }
   }
-  return reglas;
+  return reglas.filter((r) => r.concepto === "" || r.evidenciaN >= MIN_EVIDENCIA_CONCEPTO);
 }
