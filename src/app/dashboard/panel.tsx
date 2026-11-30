@@ -12,6 +12,8 @@ type Metricas = {
 };
 type ResumenCompras = {
   resumen: { borrador: number; listo: number; excepcion: number };
+  yaEnSiigo?: { total: number; coinciden: number; autoCorrectas: number; difieren: number; noComparables: number; diferencias: { nit?: string; numero?: string; proveedor?: string; diferencias: string[] }[] };
+  porMotivo?: Record<string, number>;
   excepciones: { id: string; motivo: string; mensaje?: string; lineaNro?: number | null; opciones?: { valor: string; confianza: number; evidencia: number }[] | null; doc?: { nit?: string; numero?: string; proveedor?: string; fecha?: string; total?: number } }[];
   avisosNotasCredito: { numero?: string; nit?: string; proveedor?: string; total?: number; fecha?: string }[];
 };
@@ -134,6 +136,20 @@ export function PanelSiigo({ org }: { org: Org }) {
           <p>
             <span className="text-green-700">{compras.resumen.listo} listas</span> · <span className="text-red-700">{compras.resumen.excepcion} con excepciones</span> · {compras.resumen.borrador} por calcular
           </p>
+          {compras.yaEnSiigo && compras.yaEnSiigo.total > 0 && (
+            <div className="rounded bg-blue-50 p-2">
+              <p className="font-medium text-blue-900">Ya contabilizadas en Siigo: {compras.yaEnSiigo.total}. Comparadas con lo que el motor habría propuesto:</p>
+              <p>{compras.yaEnSiigo.coinciden} coinciden ({Math.round((compras.yaEnSiigo.coinciden / Math.max(compras.yaEnSiigo.total - compras.yaEnSiigo.noComparables, 1)) * 100)}% de las comparables) · <b>{compras.yaEnSiigo.autoCorrectas} habrían pasado solas y correctas</b> · {compras.yaEnSiigo.difieren} difieren · {compras.yaEnSiigo.noComparables} no comparables (inventario)</p>
+              {compras.yaEnSiigo.diferencias.length > 0 && (
+                <details><summary className="cursor-pointer">Dónde difiere ({compras.yaEnSiigo.diferencias.length})</summary>
+                  <ul className="mt-1 list-disc pl-4">{compras.yaEnSiigo.diferencias.map((d, i) => <li key={i}>{d.numero} · {d.proveedor ?? d.nit}: {d.diferencias.join("; ")}</li>)}</ul>
+                </details>
+              )}
+            </div>
+          )}
+          {compras.porMotivo && Object.keys(compras.porMotivo).length > 0 && (
+            <p>Excepciones por motivo: {Object.entries(compras.porMotivo).sort((a, b) => b[1] - a[1]).map(([m, n]) => `${m} (${n})`).join(" · ")}</p>
+          )}
           {compras.avisosNotasCredito.length > 0 && (
             <div className="rounded bg-amber-50 p-2">
               <p className="font-medium text-amber-800">Aviso: {compras.avisosNotasCredito.length} nota(s) crédito de proveedor para registrar manualmente en Siigo (para que todo cruce al 100 %)</p>
