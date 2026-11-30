@@ -14,6 +14,8 @@ type ResumenCompras = {
   resumen: { borrador: number; listo: number; excepcion: number };
   yaEnSiigo?: { autoErradas?: number; porNumero?: number; porValor?: number; total: number; coinciden: number; autoCorrectas: number; difieren: number; noComparables: number; diferencias: { nit?: string; numero?: string; proveedor?: string; pasariaSola?: boolean; diferencias: string[]; siigo?: Record<string, number>; propuesta?: Record<string, number> }[] };
   porMotivo?: Record<string, number>;
+  curva?: { umbral: number; comparables: number; pasan: number; correctas: number; equivocadas: number }[];
+  umbralesRetefuente?: { total: number; consistentes: number };
   yaEnSiigoLista?: { numero?: string; proveedor?: string; fecha?: string; total?: number; por?: string | null; resultado?: string | null }[];
   noEncontradasEnSiigo?: { numero?: string; proveedor?: string; fecha?: string; total?: number; estado?: string }[];
   excepciones: { id: string; motivo: string; mensaje?: string; lineaNro?: number | null; opciones?: { valor: string; confianza: number; evidencia: number }[] | null; doc?: { nit?: string; numero?: string; proveedor?: string; fecha?: string; total?: number } }[];
@@ -147,6 +149,16 @@ export function PanelSiigo({ org }: { org: Org }) {
                   <ul className="mt-1 list-disc pl-4">{compras.yaEnSiigo.diferencias.map((d, i) => <li key={i}>{d.numero} · {d.proveedor ?? d.nit}{d.pasariaSola ? " [habría pasado sola]" : ""}: {d.diferencias.join("; ")}{d.siigo ? <span className="text-gray-500"> · Siigo {Object.entries(d.siigo).map(([c, v]) => `${c}=${Math.round(v)}`).join(", ")} · propuesta {Object.entries(d.propuesta ?? {}).map(([c, v]) => `${c}=${Math.round(v)}`).join(", ")}</span> : null}</li>)}</ul>
                 </details>
               )}
+            </div>
+          )}
+          {compras.curva && compras.curva[0] && compras.curva[0].comparables > 0 && (
+            <div className="rounded bg-green-50 p-2">
+              <p className="font-medium">Si exigiéramos esta confianza, de las {compras.curva[0].comparables} compras comparables (datos reales del mes):</p>
+              <table className="mt-1 w-full text-left"><thead><tr className="text-gray-500"><th>Confianza ≥</th><th>Pasarían solas</th><th>Correctas</th><th>Equivocadas</th></tr></thead><tbody>
+                {compras.curva.map((c) => (
+                  <tr key={c.umbral} className="border-t"><td>{Math.round(c.umbral * 100)}%</td><td>{c.pasan}</td><td className="text-green-700">{c.correctas}</td><td className={c.equivocadas ? "font-bold text-red-700" : ""}>{c.equivocadas}</td></tr>
+                ))}</tbody></table>
+              {compras.umbralesRetefuente && <p className="mt-1 text-gray-600">Reglas de retefuente por base: {compras.umbralesRetefuente.total} proveedores ({compras.umbralesRetefuente.consistentes} consistentes). Si dice 0, falta pulsar «Reconstruir reglas».</p>}
             </div>
           )}
           {compras.noEncontradasEnSiigo && compras.noEncontradasEnSiigo.length > 0 && (

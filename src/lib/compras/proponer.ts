@@ -40,7 +40,7 @@ export type EntradaPropuesta = {
   umbralesRetefuente?: Map<string, UmbralRetefuente>;
 };
 
-export type LineaPropuesta = { nro: number; descripcion: string; cuenta: string | null; confianzaCuenta: number | null; /** mejor cuenta aprendida aunque no supere el umbral (para medir en modo sombra) */ cuentaSugerida: string | null; iva: { id: string; tarifa: number } | null; base: number };
+export type LineaPropuesta = { nro: number; descripcion: string; cuenta: string | null; confianzaCuenta: number | null; /** mejor cuenta aprendida aunque no supere el umbral (para medir en modo sombra) */ cuentaSugerida: string | null; confianzaSugerida: number | null; evidenciaSugerida: number | null; iva: { id: string; tarifa: number } | null; base: number };
 export type Propuesta = {
   /** "ya_en_siigo": el proveedor + prefijo/número ya está registrado en Siigo; no es una excepción, es material de comparación. */
   estado: "listo" | "excepcion" | "ya_en_siigo";
@@ -94,7 +94,7 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
     const lc = { terceroNit: f.emisorNit, tipoDocumento: "compra", rol: "gasto_costo", concepto, cuenta: "", naturaleza: "D", valor: base, fecha: f.fecha, tarifa: null, impuestoId: null, cuentaBase: "", productoCodigo: "", centroCosto: null } as LineaContable;
     const pred = predecirCuenta(indice, lc);
     const cands = candidatasCuenta(indice, f.emisorNit, concepto);
-    let cuenta: string | null = null, confCuenta: number | null = null, cuentaSug: string | null = null, confSug: number | null = null;
+    let cuenta: string | null = null, confCuenta: number | null = null, cuentaSug: string | null = null, confSug: number | null = null, evidSug: number | null = null;
     if (!pred) {
       // Un proveedor con impuestos aprendidos pero sin cuentas compra PRODUCTOS (inventario): la línea de Siigo es de tipo Product, no Account.
       const esDeProductos = (indice.get(`${f.emisorNit}|compra|iva`) ?? []).length > 0;
@@ -103,8 +103,8 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
         : { motivo: "sin_precedente", lineaNro: l.nro, mensaje: `Sin historial de cuentas para ${f.emisorNit}`, opciones: cands });
     }
     else {
-      cuentaSug = pred.valor; confSug = pred.confianza;
       const evid = cands.find((c) => c.valor === pred.valor)?.evidencia ?? 0;
+      cuentaSug = pred.valor; confSug = pred.confianza; evidSug = evid;
       if (pred.confianza < config.umbralConfianza || evid < config.minEvidencia) {
         ex.push({ motivo: "baja_confianza", lineaNro: l.nro, mensaje: `Cuenta ${pred.valor} con confianza ${pred.confianza} y ${evid} observaciones`, opciones: cands });
       } else if (e.puc && !e.puc.get(pred.valor)?.transaccional) {
@@ -125,15 +125,15 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
         if (Math.abs(ivaCalc - l.iva) > 1) ex.push({ motivo: "iva_difiere", lineaNro: l.nro, mensaje: `IVA calculado ${ivaCalc} vs documento ${l.iva}` });
       }
     }
-    lineas.push({ nro: l.nro, descripcion: l.descripcion, cuenta, confianzaCuenta: confCuenta, cuentaSugerida: cuentaSug, iva, base });
-    void confSug;
+    lineas.push({ nro: l.nro, descripcion: l.descripcion, cuenta, confianzaCuenta: confCuenta, cuentaSugerida: cuentaSug, confianzaSugerida: confSug, evidenciaSugerida: evidSug, iva, base });
     sumaBase += base; sumaIva += ivaCalc;
   }
   sumaBase = round2(sumaBase); sumaIva = round2(sumaIva);
   if (Math.abs(round2(sumaBase + sumaIva) - f.total) > 1 && f.inc === 0) ex.push({ motivo: "total_no_cuadra", mensaje: `Base + IVA = ${round2(sumaBase + sumaIva)} y el total del documento dice ${f.total}` });
 
   // 3) Retefuente. Primero la regla por BASE aprendida del proveedor; si no hay evidencia suficiente, el precedente simple.
-  let retId: string | null = null, retTarifa = 0, retConf = 1;
+  let retId: string | null = null, retTarifa = 0;
+  const retConf = 1;
   const u = e.umbralesRetefuente?.get(f.emisorNit);
   if (u) {
     if (!u.consistente) ex.push({ motivo: "retefuente_inconsistente", mensaje: `El historial de retefuente de este proveedor se contradice (${u.motivo})`, opciones: [{ valor: u.impuestoId, confianza: 0, evidencia: u.aplicadas }] });
@@ -145,9 +145,14 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
   } else {
     const reglasRet = (indice.get(`${f.emisorNit}|compra|retefuente`) ?? []).filter((r) => r.concepto === "" && r.impuestoId !== "");
     const mejorRet = [...reglasRet].sort((a, b) => b.confianza - a.confianza)[0];
+    // Sin umbral aprendido NUNCA se aplica sola: la confianza de esta regla mide qué impuesto se usó CUANDO se aplicó,
+    // no con qué frecuencia se aplicó (un proveedor con 20 retenciones y 40 facturas sin ella parecería "siempre").
     if (mejorRet) {
-      if (mejorRet.confianza >= config.umbralConfianza && mejorRet.evidenciaN >= config.minEvidencia) { retId = mejorRet.impuestoId; retTarifa = mejorRet.tarifa ?? 0; retConf = mejorRet.confianza; }
-      else if (mejorRet.confianza >= 0.5) ex.push({ motivo: "retefuente_por_confirmar", mensaje: `Este proveedor suele llevar retefuente (impuesto ${mejorRet.impuestoId}, ${mejorRet.tarifa ?? "?"} %) pero la confianza es ${mejorRet.confianza}`, opciones: [{ valor: mejorRet.impuestoId, confianza: mejorRet.confianza, evidencia: mejorRet.evidenciaN }] });
+      ex.push({
+        motivo: mejorRet.confianza >= 0.5 ? "retefuente_por_confirmar" : "retefuente_posible",
+        mensaje: `Este proveedor ha tenido retefuente (impuesto ${mejorRet.impuestoId}, ${mejorRet.tarifa ?? "?"} %) y no hay evidencia suficiente de cuándo se aplica (¿falta reconstruir las reglas?)`,
+        opciones: [{ valor: mejorRet.impuestoId, confianza: mejorRet.confianza, evidencia: mejorRet.evidenciaN }],
+      });
     }
   }
   const retefuente = retId ? round2((sumaBase * retTarifa) / 100) : 0;
