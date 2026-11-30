@@ -39,6 +39,8 @@ export type LineaContable = {
   impuestoId: string | null;
   /** Cuenta de la línea de gasto/ingreso a la que pertenece este impuesto (contexto para elegir el impuesto correcto). */
   cuentaBase: string;
+  /** Código del producto si la línea es de tipo Product (cada producto trae sus impuestos configurados en Siigo). */
+  productoCodigo: string;
   centroCosto: string | null;
 };
 

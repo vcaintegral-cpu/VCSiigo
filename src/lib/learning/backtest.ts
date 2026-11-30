@@ -3,7 +3,7 @@
  * Se entrena solo con documentos anteriores a la fecha de corte y se predice la cuenta de cada línea y el
  * impuesto (id) de cada línea de IVA/retención de los documentos posteriores. Nada se envía a Siigo.
  */
-import { agregarReglas, claveContextoImpuesto } from "./aggregate";
+import { agregarReglas, claveContextoImpuesto, claveContextoProducto } from "./aggregate";
 import { lineasDeDocumento } from "./extract";
 import type { LineaContable, ReglaCalculada, RolLinea, TipoDocumento } from "./types";
 
@@ -38,6 +38,7 @@ export function predecirCuenta(ix: Indice, l: LineaContable): Prediccion | null 
 
 /**
  * Id de impuesto predicho para una línea de IVA o retención.
+ *  0) Línea de producto con ≥2 observaciones del MISMO producto y confianza ≥ 0,6: manda (el impuesto sale de la ficha del producto).
  *  1) Evidencia PROPIA del tercero (regla general o por contexto cuenta+tarifa): se usa si tiene ≥3 observaciones y confianza ≥ 0,5.
  *  2) Si no, la mejor entre la propia y la GLOBAL de la empresa para ese contexto (un tercero nuevo o con poco historial).
  * Las reglas solo cuentan si su tarifa coincide con la de la línea (un tercero puede usar IVA 19 % y 5 % con distintos ids).
@@ -54,6 +55,12 @@ export function predecirImpuesto(ix: Indice, l: LineaContable): Prediccion | nul
       propias.push(...(ix.get(k(l.terceroNit)) ?? []).filter((r) => r.concepto === ctx && r.impuestoId !== ""));
       globales.push(...(ix.get(k("*")) ?? []).filter((r) => r.concepto === ctx && r.impuestoId !== ""));
     }
+  }
+  // El impuesto de una línea de producto lo define la ficha del producto: es la evidencia más específica.
+  if (l.productoCodigo && l.tarifa != null) {
+    const ctxP = claveContextoProducto(l.productoCodigo, l.tarifa);
+    const porProducto = mejor((ix.get(k("*")) ?? []).filter((r) => r.concepto === ctxP && r.impuestoId !== ""), (r) => r.impuestoId);
+    if (porProducto && porProducto.evidencia >= 2 && porProducto.confianza >= 0.6) return porProducto;
   }
   const propia = mejor(propias, (r) => r.impuestoId);
   if (propia && propia.evidencia >= 3 && propia.confianza >= 0.5) return propia;

@@ -12,6 +12,9 @@ const MIN_EVIDENCIA_CONCEPTO = 2;
 /** Clave de concepto para reglas de impuesto por contexto: ctx4:5195|19 (prefijo de cuenta + tarifa). */
 export const claveContextoImpuesto = (prefijo: number, cuenta: string, tarifa: number) => `ctx${prefijo}:${cuenta.slice(0, prefijo)}|${tarifa}`;
 
+/** Contexto por producto: prod:MOB012|19. El impuesto lo define la ficha del producto, es global de la empresa. */
+export const claveContextoProducto = (codigo: string, tarifa: number) => `prod:${codigo}|${tarifa}`;
+
 function moda<T>(valores: T[]): T | null {
   if (!valores.length) return null;
   const m = new Map<T, number>();
@@ -66,6 +69,9 @@ export function agregarReglas(lineas: LineaContable[], hoy = new Date()): ReglaC
         agregar(l, ctx);
         agregar({ ...l, terceroNit: "*" }, ctx);
       }
+    }
+    if (ROLES_DE_IMPUESTO.has(l.rol) && l.productoCodigo && l.tarifa != null) {
+      agregar({ ...l, terceroNit: "*" }, claveContextoProducto(l.productoCodigo, l.tarifa));
     }
     if (l.concepto && ROLES_CON_CONCEPTO.has(l.rol)) agregar(l, l.concepto);
   }
