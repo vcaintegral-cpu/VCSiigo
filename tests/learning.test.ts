@@ -154,3 +154,28 @@ describe("calidad de las reglas (primer entrenamiento real: 29.654 reglas de ing
     expect(r.some((x) => x.concepto === "papeleria varia")).toBe(false); // 1 observación
   });
 });
+
+describe("vigencia y estabilidad (cambio de criterio de un proveedor)", () => {
+  const compra = (nit: string, ivaId: number, f: string) => ({
+    date: f, supplier: { identification: nit },
+    items: [{ type: "Account", code: "51959501", description: "x", total: 100, taxes: [{ id: ivaId, name: "IVA", type: "IVA", percentage: 19, value: 19 }] }],
+  });
+  const hoy = new Date("2026-09-01");
+  it("un cambio reciente de impuesto le gana a dos años de historia", () => {
+    const viejo = Array.from({ length: 24 }, (_, i) => compra("901", 8977, `${2024 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}-10`));
+    const nuevo = ["2026-05", "2026-06", "2026-07", "2026-08"].flatMap((m) => [compra("901", 41566, `${m}-05`), compra("901", 41566, `${m}-15`), compra("901", 41566, `${m}-25`)]);
+    const iva = agregarReglas([...viejo, ...nuevo].flatMap((d) => lineasDeFactura("compra", d)), hoy).filter((r) => r.rolLinea === "iva" && r.concepto === "");
+    const top = [...iva].sort((a, b) => b.confianza - a.confianza)[0]!;
+    expect(top.impuestoId).toBe("41566");
+  });
+  it("si las últimas observaciones no coinciden, la regla no puede ser segura", () => {
+    const docs = [8977, 41566, 8977, 41566, 8977, 41566, 8977, 41566].map((id, i) => compra("902", id, `2026-0${(i % 8) + 1}-10`));
+    const iva = agregarReglas(docs.flatMap((d) => lineasDeFactura("compra", d)), hoy).filter((r) => r.rolLinea === "iva" && r.concepto === "");
+    expect(Math.max(...iva.map((r) => r.confianza))).toBeLessThanOrEqual(0.76);
+  });
+  it("un proveedor estable no pierde confianza por la vigencia", () => {
+    const docs = Array.from({ length: 12 }, (_, i) => compra("903", 8977, `2026-0${Math.min(i + 1, 8)}-${10 + i}`));
+    const iva = agregarReglas(docs.flatMap((d) => lineasDeFactura("compra", d)), hoy).filter((r) => r.rolLinea === "iva" && r.concepto === "");
+    expect(iva[0]!.confianza).toBeGreaterThan(0.8);
+  });
+});

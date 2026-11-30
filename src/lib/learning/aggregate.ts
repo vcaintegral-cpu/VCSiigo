@@ -1,4 +1,4 @@
-import { calcularConfianza } from "./confidence";
+import { calcularConfianza, K_ESTABILIDAD, pesoReciente, topeEstabilidad } from "./confidence";
 import type { LineaContable, ReglaCalculada } from "./types";
 
 /** Separador de la clave de grupo: el concepto de contexto de impuesto contiene "|" (ctx4:5195|19). */
@@ -29,24 +29,28 @@ function moda<T>(valores: T[]): T | null {
  * también reglas por concepto cuando la descripción existe.
  */
 export function agregarReglas(lineas: LineaContable[], hoy = new Date()): ReglaCalculada[] {
-  type Acum = { n: number; tarifas: number[]; ccs: string[]; min: string | null; max: string | null };
-  const grupos = new Map<string, { total: number; patrones: Map<string, Acum>; meta: LineaContable }>();
+  type Acum = { n: number; w: number; tarifas: number[]; ccs: string[]; min: string | null; max: string | null };
+  const grupos = new Map<string, { total: number; peso: number; obs: { t: number; pk: string }[]; patrones: Map<string, Acum>; meta: LineaContable }>();
 
   const agregar = (l: LineaContable, concepto: string) => {
     const gk = [l.terceroNit, l.tipoDocumento, l.rol, concepto].join(SEP);
     let g = grupos.get(gk);
     if (!g) {
-      g = { total: 0, patrones: new Map(), meta: l };
+      g = { total: 0, peso: 0, obs: [], patrones: new Map(), meta: l };
       grupos.set(gk, g);
     }
     g.total++;
+    const w = pesoReciente(l.fecha, hoy);
+    g.peso += w;
     const pk = `${l.cuenta}|${l.naturaleza}|${l.impuestoId ?? ""}`;
+    g.obs.push({ t: l.fecha ? new Date(l.fecha).getTime() : -Infinity, pk });
     let a = g.patrones.get(pk);
     if (!a) {
-      a = { n: 0, tarifas: [], ccs: [], min: null, max: null };
+      a = { n: 0, w: 0, tarifas: [], ccs: [], min: null, max: null };
       g.patrones.set(pk, a);
     }
     a.n++;
+    a.w += w;
     if (l.tarifa != null) a.tarifas.push(l.tarifa);
     if (l.centroCosto) a.ccs.push(l.centroCosto);
     if (l.fecha) {
@@ -79,6 +83,7 @@ export function agregarReglas(lineas: LineaContable[], hoy = new Date()): ReglaC
   const reglas: ReglaCalculada[] = [];
   for (const [gk, g] of grupos) {
     const concepto = gk.split(SEP)[3] ?? "";
+    const recientes = [...g.obs].sort((x, y) => y.t - x.t).slice(0, K_ESTABILIDAD);
     for (const [pk, a] of g.patrones) {
       const [cuenta, naturaleza, impuestoId] = pk.split("|");
       reglas.push({
@@ -93,7 +98,11 @@ export function agregarReglas(lineas: LineaContable[], hoy = new Date()): ReglaC
         centroCosto: moda(a.ccs),
         evidenciaN: a.n,
         totalN: g.total,
-        confianza: calcularConfianza(a.n, g.total, a.max, hoy),
+        // proporción ponderada por vigencia y tope por estabilidad de las últimas observaciones
+        confianza: Math.min(
+          calcularConfianza(a.n, g.total, a.max, hoy, g.peso > 0 ? a.w / g.peso : undefined),
+          topeEstabilidad(recientes.filter((o) => o.pk === pk).length, recientes.length),
+        ),
         primeraVez: a.min,
         ultimaVez: a.max,
       });
