@@ -4,6 +4,7 @@ import { agregarReglas } from "../src/lib/learning/aggregate";
 import { lineasDeFactura } from "../src/lib/learning/extract";
 import { proponerCompra, type ConfigCompras, type EntradaPropuesta } from "../src/lib/compras/proponer";
 import type { FacturaRecibida, LineaFactura } from "../src/lib/ingesta/recibidos";
+import { compararConSiigo } from "../src/lib/compras/comparar";
 
 const config: ConfigCompras = { tipoComprobanteFc: 16306, medioPagoId: 3850, umbralConfianza: 0.9, minEvidencia: 5, politicaImpuestos: { iva_compras: { "19": 8977, "5": 8978 } } };
 
@@ -52,7 +53,8 @@ describe("propuesta de causación de compras", () => {
 
   it("duplicado, tercero inexistente, cuenta no transaccional y tarifa de IVA sin política", () => {
     const h = historial("800111222", "51959501", 20);
-    expect(proponerCompra(entrada(factura("800111222"), h, { duplicados: new Set(["800111222|FE1234"]) })).excepciones.map((x) => x.motivo)).toContain("duplicado");
+    const dup = proponerCompra(entrada(factura("800111222"), h, { duplicados: new Set(["800111222|FE1234"]) }));
+    expect(dup).toMatchObject({ yaEnSiigo: true, estado: "ya_en_siigo" }); // no es una excepción: ya está contabilizada
     expect(proponerCompra(entrada(factura("800111222"), h, { tercerosSiigo: new Set() })).excepciones.map((x) => x.motivo)).toContain("tercero_inexistente");
     expect(proponerCompra(entrada(factura("800222333"), historial("800222333", "51352501", 20))).excepciones.map((x) => x.motivo)).toContain("cuenta_invalida");
     const f = factura("800111222", { total: 107000, iva: 7000, tarifaIva: 7 }, [linea({ iva: 7000, porcIva: 7 })]);
@@ -85,5 +87,41 @@ describe("propuesta de causación de compras", () => {
   it("retefuente con poca evidencia → se pide confirmar, no se aplica sola", () => {
     const p = proponerCompra(entrada(factura("800333444"), historial("800333444", "51959501", 20, 8982).map((d, i) => (i < 12 ? { ...d, items: [{ ...d.items[0], taxes: [d.items[0].taxes[0]] }] } : d))));
     expect(p.excepciones.map((x) => x.motivo)).toContain("retefuente_por_confirmar");
+  });
+});
+
+describe("modo sombra con datos reales: comparar con lo ya registrado en Siigo", () => {
+  const h = historial("800111222", "51959501", 20);
+  const real = (code: string, price = 100000, taxes: any[] = []) => [{ type: "Account", code, price, quantity: 1, taxes }];
+
+  it("coincide cuando la cuenta y los valores son los mismos y el motor habría pasado solo", () => {
+    const p = proponerCompra(entrada(factura("800111222"), h, { duplicados: new Set(["800111222|FE1234"]) }));
+    const c = compararConSiigo(p.lineas, p.retefuenteId, p.excepciones.length > 0, real("51959501"));
+    expect(c).toMatchObject({ resultado: "coincide", autoCorrecto: true, diferencias: [] });
+  });
+  it("difiere si la persona usó otra cuenta, y lo dice", () => {
+    const p = proponerCompra(entrada(factura("800111222"), h));
+    const c = compararConSiigo(p.lineas, p.retefuenteId, p.excepciones.length > 0, real("51352501"));
+    expect(c.resultado).toBe("difiere");
+    expect(c.diferencias.join()).toMatch(/51352501.*51959501|51959501.*51352501/);
+  });
+  it("aunque la compuerta lo detuviera, mide si la cuenta SUGERIDA habría sido la correcta", () => {
+    const p = proponerCompra(entrada(factura("800111222"), historial("800111222", "51959501", 3)));
+    expect(p.excepciones.map((x) => x.motivo)).toContain("baja_confianza");
+    const c = compararConSiigo(p.lineas, p.retefuenteId, true, real("51959501"));
+    expect(c).toMatchObject({ resultado: "coincide", autoCorrecto: false }); // correcto, pero no habría pasado sola
+  });
+  it("compras de inventario (Product) no son comparables y el proveedor de productos se reconoce", () => {
+    const p = proponerCompra(entrada(factura("800111222"), h));
+    expect(compararConSiigo(p.lineas, null, false, [{ type: "Product", code: "P1", price: 1, quantity: 1 }]).resultado).toBe("no_comparable");
+    // proveedor con IVA aprendido pero sin cuentas (solo líneas de producto)
+    const soloProductos = Array.from({ length: 8 }, (_, i) => ({ date: `2026-0${(i % 8) + 1}-10`, supplier: { identification: "800555666" }, items: [{ type: "Product", code: "P9", description: "Cable", total: 100, taxes: [{ id: 8977, name: "IVA", type: "IVA", percentage: 19, value: 19 }] }] }));
+    const q = proponerCompra(entrada(factura("800555666"), soloProductos));
+    expect(q.excepciones.map((x) => x.motivo)).toContain("proveedor_de_productos");
+  });
+  it("detecta una retefuente que la persona aplicó y la propuesta no", () => {
+    const p = proponerCompra(entrada(factura("800111222"), h));
+    const c = compararConSiigo(p.lineas, p.retefuenteId, false, real("51959501", 100000, [{ id: 8982, type: "Retefuente" }]));
+    expect(c.diferencias.join()).toMatch(/retefuente/i);
   });
 });

@@ -406,7 +406,7 @@ create table if not exists documentos_causacion (
   fecha date,
   total numeric(18,2),
   estado text not null default 'borrador'
-    check (estado in ('borrador','propuesto','listo','enviando','enviado','verificado','diferencia','excepcion','descartado')),
+    check (estado in ('borrador','propuesto','listo','enviando','enviado','verificado','diferencia','excepcion','descartado','ya_en_siigo')),
   confianza numeric(5,4),
   propuesta jsonb not null default '{}',                 -- asiento/payload propuesto
   payload_enviado jsonb,
@@ -540,3 +540,12 @@ create policy backtests_select on backtests for select using (es_miembro(org_id)
 alter table empresa_config add column if not exists politica_impuestos jsonb;
 
 alter table empresa_config add column if not exists medio_pago_compras int;   -- p. ej. 3850 "Crédito proveedores"
+
+-- Nuevo estado "ya_en_siigo" (la compra ya estaba registrada en Siigo: material de comparación, no excepción)
+do $$ declare c record; begin
+  for c in select conname from pg_constraint where conrelid = 'documentos_causacion'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%estado%' loop
+    execute format('alter table documentos_causacion drop constraint %I', c.conname);
+  end loop;
+  alter table documentos_causacion add constraint documentos_estado_chk
+    check (estado in ('borrador','propuesto','listo','enviando','enviado','verificado','diferencia','excepcion','descartado','ya_en_siigo'));
+end $$;

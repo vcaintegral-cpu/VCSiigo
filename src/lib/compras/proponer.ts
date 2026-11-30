@@ -35,9 +35,12 @@ export type EntradaPropuesta = {
   nitEmpresa?: string;
 };
 
-export type LineaPropuesta = { nro: number; descripcion: string; cuenta: string | null; confianzaCuenta: number | null; iva: { id: string; tarifa: number } | null; base: number };
+export type LineaPropuesta = { nro: number; descripcion: string; cuenta: string | null; confianzaCuenta: number | null; /** mejor cuenta aprendida aunque no supere el umbral (para medir en modo sombra) */ cuentaSugerida: string | null; iva: { id: string; tarifa: number } | null; base: number };
 export type Propuesta = {
-  estado: "listo" | "excepcion";
+  /** "ya_en_siigo": el proveedor + prefijo/número ya está registrado en Siigo; no es una excepción, es material de comparación. */
+  estado: "listo" | "excepcion" | "ya_en_siigo";
+  yaEnSiigo: boolean;
+  retefuenteId: string | null;
   confianza: number;
   excepciones: ExcepcionCompra[];
   lineas: LineaPropuesta[];
@@ -58,13 +61,13 @@ export function candidatasCuenta(ix: Indice, nit: string, concepto: string): Opc
 export function proponerCompra(e: EntradaPropuesta): Propuesta {
   const { factura: f, indice, config } = e;
   const ex: ExcepcionCompra[] = [];
-  const vacia = (estado: Propuesta["estado"] = "excepcion"): Propuesta => ({ estado, confianza: 0, excepciones: ex, lineas: [], totalNeto: null, payload: null });
+  const vacia = (estado: Propuesta["estado"] = "excepcion"): Propuesta => ({ estado, yaEnSiigo: false, retefuenteId: null, confianza: 0, excepciones: ex, lineas: [], totalNeto: null, payload: null });
 
   // 1) Controles del documento
   for (const p of validarFacturaRecibida(f, { nitEmpresa: e.nitEmpresa })) ex.push({ motivo: p.codigo, mensaje: p.mensaje });
   if (f.esNotaCredito) return vacia();
   if (!f.lineas.length) return vacia();
-  if (e.duplicados.has(claveDuplicado(f.emisorNit, f.prefijo, f.numero))) ex.push({ motivo: "duplicado", mensaje: `Ya existe en Siigo una compra de este proveedor con ${f.prefijo}${f.numero}` });
+  const yaEnSiigo = e.duplicados.has(claveDuplicado(f.emisorNit, f.prefijo, f.numero));
   if (!e.tercerosSiigo.has(f.emisorNit)) ex.push({ motivo: "tercero_inexistente", mensaje: `El proveedor ${f.emisorNit} (${f.emisorNombre}) no existe en Siigo` });
   if (f.moneda && f.moneda !== "COP") ex.push({ motivo: "moneda_extranjera", mensaje: `Moneda ${f.moneda}: requiere revisión` });
   if (f.reteIva !== 0 || f.reteIca !== 0 || f.reteRenta !== 0) ex.push({ motivo: "retencion_declarada", mensaje: "El documento declara retenciones (ReteIVA/ReteICA/Rete renta): requiere revisión" });
@@ -85,9 +88,16 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
     const lc = { terceroNit: f.emisorNit, tipoDocumento: "compra", rol: "gasto_costo", concepto, cuenta: "", naturaleza: "D", valor: base, fecha: f.fecha, tarifa: null, impuestoId: null, cuentaBase: "", productoCodigo: "", centroCosto: null } as LineaContable;
     const pred = predecirCuenta(indice, lc);
     const cands = candidatasCuenta(indice, f.emisorNit, concepto);
-    let cuenta: string | null = null, confCuenta: number | null = null;
-    if (!pred) ex.push({ motivo: "sin_precedente", lineaNro: l.nro, mensaje: `Sin historial de cuentas para ${f.emisorNit}`, opciones: cands });
+    let cuenta: string | null = null, confCuenta: number | null = null, cuentaSug: string | null = null, confSug: number | null = null;
+    if (!pred) {
+      // Un proveedor con impuestos aprendidos pero sin cuentas compra PRODUCTOS (inventario): la línea de Siigo es de tipo Product, no Account.
+      const esDeProductos = (indice.get(`${f.emisorNit}|compra|iva`) ?? []).length > 0;
+      ex.push(esDeProductos
+        ? { motivo: "proveedor_de_productos", lineaNro: l.nro, mensaje: `${f.emisorNit} suele facturar productos de inventario: hay que escoger el producto en Siigo (aún no se propone)` }
+        : { motivo: "sin_precedente", lineaNro: l.nro, mensaje: `Sin historial de cuentas para ${f.emisorNit}`, opciones: cands });
+    }
     else {
+      cuentaSug = pred.valor; confSug = pred.confianza;
       const evid = cands.find((c) => c.valor === pred.valor)?.evidencia ?? 0;
       if (pred.confianza < config.umbralConfianza || evid < config.minEvidencia) {
         ex.push({ motivo: "baja_confianza", lineaNro: l.nro, mensaje: `Cuenta ${pred.valor} con confianza ${pred.confianza} y ${evid} observaciones`, opciones: cands });
@@ -109,7 +119,8 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
         if (Math.abs(ivaCalc - l.iva) > 1) ex.push({ motivo: "iva_difiere", lineaNro: l.nro, mensaje: `IVA calculado ${ivaCalc} vs documento ${l.iva}` });
       }
     }
-    lineas.push({ nro: l.nro, descripcion: l.descripcion, cuenta, confianzaCuenta: confCuenta, iva, base });
+    lineas.push({ nro: l.nro, descripcion: l.descripcion, cuenta, confianzaCuenta: confCuenta, cuentaSugerida: cuentaSug, iva, base });
+    void confSug;
     sumaBase += base; sumaIva += ivaCalc;
   }
   sumaBase = round2(sumaBase); sumaIva = round2(sumaIva);
@@ -127,7 +138,8 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
   const totalNeto = round2(sumaBase + sumaIva - retefuente);
 
   const confianza = Math.min(1, ...lineas.map((l) => l.confianzaCuenta ?? 0), mejorRet && retId ? mejorRet.confianza : 1);
-  if (ex.length) return { estado: "excepcion", confianza: lineas.some((l) => l.confianzaCuenta == null) ? 0 : confianza, excepciones: ex, lineas, totalNeto, payload: null };
+  const base = { yaEnSiigo, retefuenteId: retId, lineas, totalNeto };
+  if (ex.length) return { ...base, estado: yaEnSiigo ? "ya_en_siigo" : "excepcion", confianza: lineas.some((l) => l.confianzaCuenta == null) ? 0 : confianza, excepciones: ex, payload: null };
 
   const payload = {
     document: { id: config.tipoComprobanteFc },
@@ -141,7 +153,7 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
     })),
     payments: [{ id: config.medioPagoId, value: totalNeto, due_date: f.fechaVencimiento || f.fecha }],
   };
-  return { estado: "listo", confianza, excepciones: [], lineas, totalNeto, payload };
+  return { ...base, estado: yaEnSiigo ? "ya_en_siigo" : "listo", confianza, excepciones: [], payload };
 }
 
 /** Convierte filas de reglas_contables (BD) al índice que usa el predictor. */

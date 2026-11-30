@@ -13,6 +13,21 @@ export async function GET(req: Request) {
   const conteo = async (estado: string) => (await db.from("documentos_causacion").select("id", { count: "exact", head: true }).eq("org_id", orgId).eq("tipo", "compra").eq("estado", estado)).count ?? 0;
   const [borrador, listo, excepcion] = await Promise.all([conteo("borrador"), conteo("listo"), conteo("excepcion")]);
 
+  // Modo sombra con datos reales: compras del archivo que YA estaban en Siigo, comparadas con lo que el motor habría propuesto
+  const { data: yas } = await db.from("documentos_causacion").select("tercero_nit,c:propuesta->resultado->comparacion,f:propuesta->factura").eq("org_id", orgId).eq("tipo", "compra").eq("estado", "ya_en_siigo").limit(2000);
+  const comps = (yas ?? []) as any[];
+  const yaEnSiigo = {
+    total: comps.length,
+    coinciden: comps.filter((x) => x.c?.resultado === "coincide").length,
+    autoCorrectas: comps.filter((x) => x.c?.autoCorrecto).length,
+    difieren: comps.filter((x) => x.c?.resultado === "difiere").length,
+    noComparables: comps.filter((x) => !x.c || x.c.resultado === "no_comparable").length,
+    diferencias: comps.filter((x) => x.c?.resultado === "difiere").slice(0, 15).map((x) => ({ nit: x.tercero_nit, numero: x.f?.numeroCompleto, proveedor: x.f?.emisorNombre, diferencias: x.c.diferencias })),
+  };
+  const { data: motivos } = await db.from("excepciones").select("motivo").eq("org_id", orgId).eq("estado", "abierta").neq("motivo", "nota_credito").limit(5000);
+  const porMotivo: Record<string, number> = {};
+  for (const m of motivos ?? []) porMotivo[m.motivo] = (porMotivo[m.motivo] ?? 0) + 1;
+
   const { data: ex } = await db.from("excepciones").select("id,motivo,detalle,opciones,documento_id,creada_en").eq("org_id", orgId).eq("estado", "abierta").neq("motivo", "nota_credito").order("creada_en", { ascending: false }).limit(60);
   const ids = [...new Set((ex ?? []).map((e) => e.documento_id).filter(Boolean))];
   const { data: docs } = ids.length ? await db.from("documentos_causacion").select("id,tercero_nit,fecha,total,propuesta->factura").eq("org_id", orgId).in("id", ids) : { data: [] as any[] };
@@ -21,6 +36,8 @@ export async function GET(req: Request) {
   const { data: nc } = await db.from("excepciones").select("detalle,creada_en").eq("org_id", orgId).eq("estado", "abierta").eq("motivo", "nota_credito").order("creada_en", { ascending: false }).limit(100);
   return NextResponse.json({
     resumen: { borrador, listo, excepcion },
+    yaEnSiigo,
+    porMotivo,
     excepciones: (ex ?? []).map((e) => ({ id: e.id, motivo: e.motivo, mensaje: e.detalle?.mensaje, lineaNro: e.detalle?.lineaNro, opciones: e.opciones, doc: e.documento_id ? info.get(e.documento_id) : { numero: e.detalle?.numero, nit: e.detalle?.nit } })),
     avisosNotasCredito: (nc ?? []).map((n) => n.detalle),
   });
