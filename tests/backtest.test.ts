@@ -66,3 +66,29 @@ describe("impuesto según el contexto (cuenta + tarifa)", () => {
     expect(r.peoresTerceros[0]).toMatchObject({ nit: "111" });
   });
 });
+
+describe("el historial propio del tercero manda sobre la regla global", () => {
+  const d = (nit: string, cuenta: string, ivaId: number, f: string, pct = 19) => ({
+    tipo: "compra" as const, fecha: f,
+    crudo: { date: f, supplier: { identification: nit }, items: [{ type: "Account", code: cuenta, description: "x", total: 100,
+      taxes: [{ id: ivaId, name: "IVA", type: "IVA", percentage: pct, value: pct }] }] },
+  });
+  it("un tercero que usa un id distinto al de la empresa conserva el suyo", () => {
+    const train = [
+      ...["01", "02", "03", "04", "05", "06"].map((m, i) => d(`50${i}`, "51959501", 41617, `2026-${m}-10`)), // norma de la empresa
+      ...["01", "02", "03", "04"].map((m) => d("777", "51959501", 41566, `2026-${m}-11`)),                 // el tercero 777 usa otro
+    ];
+    const r = evaluarBacktest(train, [d("777", "51959501", 41566, "2026-09-01")], "2026-09-01");
+    expect(r.porRol.iva).toMatchObject({ lineas: 1, cubiertas: 1, aciertos: 1 });
+  });
+  it("respeta la tarifa: un tercero con IVA 19 % y 5 % no mezcla los ids", () => {
+    const train = ["01", "02", "03", "04"].flatMap((m) => [d("888", "51959501", 41617, `2026-${m}-10`, 19), d("888", "51959501", 8978, `2026-${m}-11`, 5)]);
+    const r = evaluarBacktest(train, [d("888", "51959501", 8978, "2026-09-01", 5)], "2026-09-01");
+    expect(r.porRol.iva).toMatchObject({ aciertos: 1 });
+  });
+  it("lista los errores repetidos con lo que se predijo y lo que era", () => {
+    const train = ["01", "02", "03", "04"].map((m) => d("111", "51959501", 41617, `2026-${m}-10`));
+    const r = evaluarBacktest(train, [d("111", "51959501", 41566, "2026-09-01"), d("111", "51959501", 41566, "2026-09-02")], "2026-09-01");
+    expect(r.erroresFrecuentes[0]).toMatchObject({ rol: "iva", cuentaBase4: "5195", predicho: "41617", real: "41566", n: 2 });
+  });
+});
