@@ -1,5 +1,6 @@
 import { sincronizarBalance } from "../balance/sync";
 import { evaluarBacktest, partirPorFecha, type DocumentoHistorico } from "../learning/backtest";
+import type { PoliticaImpuestos } from "../learning/politica";
 import { descargarHistorico, reconstruirReglas, sincronizarMaestros, sincronizarNuevos } from "../learning/train";
 import { siigoDeOrg } from "../siigo-org";
 import { supabaseAdmin } from "../supabase/admin";
@@ -78,7 +79,8 @@ export const HANDLERS: Record<string, Handler> = {
     const corte: string = job.payload.corte ?? new Date(new Date(fechas[fechas.length - 1]!).getTime() - 90 * 86400000).toISOString().slice(0, 10);
     const { entrenamiento, prueba } = partirPorFecha(docs, corte);
     if (!entrenamiento.length || !prueba.length) return { ok: false, error: `El corte ${corte} deja sin documentos el entrenamiento o la prueba` };
-    const r = evaluarBacktest(entrenamiento, prueba, corte);
+    const { data: cfg } = await db.from("empresa_config").select("politica_impuestos").eq("org_id", job.org_id).maybeSingle();
+    const r = evaluarBacktest(entrenamiento, prueba, corte, (cfg?.politica_impuestos as PoliticaImpuestos | null) ?? null);
     const { error } = await db.from("backtests").insert({ org_id: job.org_id, corte, metricas: r });
     return error ? { ok: false, error: error.message } : { ok: true };
   },

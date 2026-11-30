@@ -5,6 +5,7 @@
  */
 import { agregarReglas, claveContextoImpuesto, claveContextoProducto } from "./aggregate";
 import { lineasDeDocumento } from "./extract";
+import { ivaPorPolitica, type PoliticaImpuestos } from "./politica";
 import type { LineaContable, ReglaCalculada, RolLinea, TipoDocumento } from "./types";
 
 export type DocumentoHistorico = { tipo: TipoDocumento; crudo: Record<string, any> };
@@ -76,6 +77,8 @@ export type ResultadoBacktest = {
   documentosPrueba: number;
   documentosSinLineasEvaluables: number;
   lineasEvaluadas: number;
+  /** Líneas de IVA de compras cuyo impuesto fija la política de la empresa (no se predicen ni se miden). */
+  lineasIvaPorPolitica: number;
   porRol: Record<string, { lineas: number; cubiertas: number; aciertos: number; precisionCubiertas: number }>;
   calibracion: { desde: number; hasta: number; lineas: number; precision: number }[];
   automatizable: { umbral: number; documentos: number; porcentajeDocumentos: number; precision: number }[];
@@ -89,7 +92,7 @@ const BUCKETS: [number, number][] = [[0.9, 1.01], [0.8, 0.9], [0.6, 0.8], [0.4, 
 const UMBRALES = [0.5, 0.7, 0.8, 0.9];
 const pct = (a: number, b: number) => (b === 0 ? 0 : Math.round((a / b) * 10000) / 10000);
 
-export function evaluarBacktest(entrenamiento: DocumentoHistorico[], prueba: DocumentoHistorico[], corte: string): ResultadoBacktest {
+export function evaluarBacktest(entrenamiento: DocumentoHistorico[], prueba: DocumentoHistorico[], corte: string, politica?: PoliticaImpuestos | null): ResultadoBacktest {
   const lineasTrain = entrenamiento.flatMap((d) => lineasDeDocumento(d.tipo, d.crudo));
   const ix = indexarReglas(agregarReglas(lineasTrain, new Date(corte)));
 
@@ -98,11 +101,13 @@ export function evaluarBacktest(entrenamiento: DocumentoHistorico[], prueba: Doc
   const docs: Item[][] = [];
   const porTercero = new Map<string, { lineas: number; errores: number }>();
   const errores = new Map<string, ErrorFrecuente>();
-  let sinEvaluables = 0, lineasEvaluadas = 0;
+  let sinEvaluables = 0, lineasEvaluadas = 0, lineasIvaPorPolitica = 0;
 
   for (const d of prueba) {
     const items: Item[] = [];
     for (const l of lineasDeDocumento(d.tipo, d.crudo)) {
+      // El IVA de compras que fija la política no es una predicción: es una regla de la empresa.
+      if (l.rol === "iva" && l.tipoDocumento === "compra" && ivaPorPolitica(politica, l.tarifa)) { lineasIvaPorPolitica++; continue; }
       let pred: Prediccion | null; let real: string;
       if (ROLES_CUENTA.has(l.rol) && l.cuenta) { pred = predecirCuenta(ix, l); real = l.cuenta; }
       else if (ROLES_IMPUESTO.has(l.rol) && l.impuestoId) { pred = predecirImpuesto(ix, l); real = l.impuestoId; }
@@ -133,7 +138,7 @@ export function evaluarBacktest(entrenamiento: DocumentoHistorico[], prueba: Doc
   });
 
   return {
-    corte, documentosEntrenamiento: entrenamiento.length, documentosPrueba: prueba.length, documentosSinLineasEvaluables: sinEvaluables, lineasEvaluadas,
+    corte, documentosEntrenamiento: entrenamiento.length, documentosPrueba: prueba.length, documentosSinLineasEvaluables: sinEvaluables, lineasEvaluadas, lineasIvaPorPolitica,
     peoresTerceros: [...porTercero.entries()].filter(([, v]) => v.errores > 0).sort((a, b) => b[1].errores - a[1].errores).slice(0, 15).map(([nit, v]) => ({ nit, ...v })),
     erroresFrecuentes: [...errores.values()].sort((a, b) => b.n - a.n).slice(0, 25),
     porRol, calibracion: cal.map((c) => ({ desde: c.desde, hasta: Math.min(c.hasta, 1), lineas: c.lineas, precision: pct(c.aciertos, c.lineas) })), automatizable,

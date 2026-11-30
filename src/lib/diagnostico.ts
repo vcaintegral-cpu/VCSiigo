@@ -48,3 +48,39 @@ export function formaHoja(filas: unknown[][], max = 10): unknown[][] {
     }),
   );
 }
+
+const FECHA = /^(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})/;
+
+/** Enmascara una celda de Excel conservando solo su TIPO y longitud (nunca el valor). */
+export function enmascararCelda(c: unknown): unknown {
+  if (c === null || c === undefined || c === "") return null;
+  if (c instanceof Date) return "<fecha>";
+  if (typeof c === "number") return Number.isInteger(c) ? "<entero>" : "<decimal>";
+  if (typeof c === "boolean") return "<booleano>";
+  const t = String(c).trim();
+  if (/^[0-9a-f]{96}$/i.test(t)) return "<cufe>";
+  if (FECHA.test(t)) return "<fecha>";
+  if (/^-?\d+$/.test(t)) return `<digitos:${t.replace("-", "").length}>`;
+  if (/^-?[\d.,]+$/.test(t)) return "<monto-texto>";
+  return `<texto:${t.length}>`;
+}
+
+/**
+ * Estructura de una hoja de Excel para compartirla sin datos: detecta la fila de encabezados (la de más celdas
+ * de texto entre las primeras 30), la conserva tal cual y de las filas siguientes muestra solo el tipo de cada celda.
+ * Las filas anteriores al encabezado (títulos, nombre y NIT de la empresa) se enmascaran por completo.
+ */
+export function formaTabla(filas: unknown[][], muestra = 4) {
+  let idx = -1, mejor = 0;
+  filas.slice(0, 30).forEach((f, i) => {
+    const textos = f.filter((c) => typeof c === "string" && c.trim() !== "" && !/^-?[\d.,\s]+$/.test(c.trim())).length;
+    if (textos > mejor) { mejor = textos; idx = i; }
+  });
+  if (idx < 0) return { fila_encabezado: null, encabezados: [], antes_del_encabezado: filas.slice(0, 6).map((f) => f.map(enmascararCelda)), muestra: [] };
+  return {
+    fila_encabezado: idx + 1,
+    encabezados: filas[idx]!.map((c) => (c === null || c === undefined || c === "" ? null : String(c).trim())),
+    antes_del_encabezado: filas.slice(0, idx).map((f) => f.map(enmascararCelda)),
+    muestra: filas.slice(idx + 1, idx + 1 + muestra).map((f) => f.map(enmascararCelda)),
+  };
+}
