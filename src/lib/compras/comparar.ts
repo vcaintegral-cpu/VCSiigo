@@ -9,7 +9,11 @@ export type Comparacion = {
   resultado: "coincide" | "difiere" | "no_comparable";
   /** El motor habría pasado todas las compuertas (sin excepciones) y coincide: lo que podría ir sin revisión. */
   autoCorrecto: boolean;
+  /** El motor habría pasado todas las compuertas: esta compra habría ido sin revisión (acierte o no). */
+  pasariaSola: boolean;
   diferencias: string[];
+  siigoPorCuenta?: Record<string, number>;
+  propuestaPorCuenta?: Record<string, number>;
 };
 
 type ItemSiigo = { type?: string; code?: string; price?: number; quantity?: number; discount?: number; taxes?: { id?: number; type?: string }[] };
@@ -21,8 +25,8 @@ const porCuentaSiigo = (items: ItemSiigo[]) => {
 };
 
 export function compararConSiigo(lineas: LineaPropuesta[], retefuenteId: string | null, hubieraSidoExcepcion: boolean, siigoItems: ItemSiigo[] | null | undefined): Comparacion {
-  if (!siigoItems?.length) return { resultado: "no_comparable", autoCorrecto: false, diferencias: ["El documento en Siigo no trae líneas en el espejo"] };
-  if (siigoItems.some((i) => i.type !== "Account")) return { resultado: "no_comparable", autoCorrecto: false, diferencias: ["La compra en Siigo usa productos (inventario), no cuentas"] };
+  if (!siigoItems?.length) return { resultado: "no_comparable", autoCorrecto: false, pasariaSola: !hubieraSidoExcepcion, diferencias: ["El documento en Siigo no trae líneas en el espejo"] };
+  if (siigoItems.some((i) => i.type !== "Account")) return { resultado: "no_comparable", autoCorrecto: false, pasariaSola: !hubieraSidoExcepcion, diferencias: ["La compra en Siigo usa productos (inventario), no cuentas"] };
 
   const real = porCuentaSiigo(siigoItems);
   const propuesta = new Map<string, number>();
@@ -39,5 +43,8 @@ export function compararConSiigo(lineas: LineaPropuesta[], retefuenteId: string 
   if (!retefuenteId && retSiigo.size) dif.push(`Siigo aplicó retefuente (${[...retSiigo].join(",")}) y la propuesta no`);
 
   const coincide = dif.length === 0;
-  return { resultado: coincide ? "coincide" : "difiere", autoCorrecto: coincide && !hubieraSidoExcepcion, diferencias: dif };
+  return {
+    resultado: coincide ? "coincide" : "difiere", autoCorrecto: coincide && !hubieraSidoExcepcion, pasariaSola: !hubieraSidoExcepcion, diferencias: dif,
+    siigoPorCuenta: Object.fromEntries(real), propuestaPorCuenta: Object.fromEntries(propuesta),
+  };
 }
