@@ -2,6 +2,12 @@
 import { useCallback, useEffect, useState } from "react";
 
 type Org = { id: string; nombre: string; nit?: string; rol: string };
+type Metricas = {
+  corte: string; documentosEntrenamiento: number; documentosPrueba: number; documentosSinLineasEvaluables: number; lineasEvaluadas: number;
+  porRol: Record<string, { lineas: number; cubiertas: number; aciertos: number; precisionCubiertas: number }>;
+  calibracion: { desde: number; hasta: number; lineas: number; precision: number }[];
+  automatizable: { umbral: number; documentos: number; porcentajeDocumentos: number; precision: number }[];
+};
 type Job = { id: number; tipo: string; estado: string; intentos: number; ultimo_error: string | null; creado_en: string; terminado_en: string | null };
 
 const NOMBRES: Record<string, string> = {
@@ -10,6 +16,7 @@ const NOMBRES: Record<string, string> = {
   "entrenamiento.paso": "Descarga del histórico",
   "sync.incremental": "Sincronización de novedades",
   "aprendizaje.reconstruir": "Reglas aprendidas",
+  "backtest.ejecutar": "Medición de acierto (backtest)",
 };
 
 export function PanelSiigo({ org }: { org: Org }) {
@@ -18,10 +25,13 @@ export function PanelSiigo({ org }: { org: Org }) {
   const [msg, setMsg] = useState<string>("");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [busy, setBusy] = useState(false);
+  const [bt, setBt] = useState<{ creado_en: string; metricas: Metricas } | null>(null);
 
   const cargar = useCallback(async () => {
     const r = await fetch(`/api/jobs?orgId=${org.id}`);
     if (r.ok) setJobs((await r.json()).jobs);
+    const b = await fetch(`/api/backtest?orgId=${org.id}`);
+    if (b.ok) setBt((await b.json()).backtest);
   }, [org.id]);
   useEffect(() => {
     const inicial = setTimeout(cargar, 0);
@@ -74,12 +84,28 @@ export function PanelSiigo({ org }: { org: Org }) {
             <label className="text-sm">Histórico desde</label>
             <input type="date" className="rounded border p-2" value={desde} onChange={(e) => setDesde(e.target.value)} />
             <button disabled={busy} onClick={() => encolar("entrenamiento.paso", { desde, reiniciar: true })} className="rounded bg-blue-700 px-3 py-2 text-white disabled:opacity-50">Descargar histórico y aprender</button>
+            <button disabled={busy} onClick={() => encolar("backtest.ejecutar")} className="rounded border px-3 py-2 disabled:opacity-50" title="Mide cuántas veces habría acertado el motor en compras y documentos soporte ya contabilizados. No envía nada a Siigo.">Medir acierto</button>
             <button disabled={busy} onClick={() => encolar("aprendizaje.reconstruir")} className="rounded border px-3 py-2 disabled:opacity-50" title="Vuelve a calcular las reglas con lo ya descargado, sin llamar a Siigo">Reconstruir reglas</button>
           </div>
         </div>
       )}
 
       {msg && <p className="rounded bg-gray-100 p-2 text-sm">{msg}</p>}
+
+      {bt && (
+        <div className="space-y-2 rounded border bg-gray-50 p-3 text-xs">
+          <h3 className="text-sm font-medium">Acierto del motor (corte {bt.metricas.corte})</h3>
+          <p>Entrenó con {bt.metricas.documentosEntrenamiento} documentos y probó con {bt.metricas.documentosPrueba} posteriores ({bt.metricas.lineasEvaluadas} líneas evaluadas; {bt.metricas.documentosSinLineasEvaluables} documentos sin líneas evaluables).</p>
+          <table className="w-full text-left"><thead><tr className="text-gray-500"><th>Qué se predice</th><th>Líneas</th><th>Con regla</th><th>Acierto (con regla)</th></tr></thead><tbody>
+            {Object.entries(bt.metricas.porRol).map(([rol, v]) => (
+              <tr key={rol} className="border-t"><td>{rol}</td><td>{v.lineas}</td><td>{Math.round((v.cubiertas / Math.max(v.lineas, 1)) * 100)}%</td><td>{Math.round(v.precisionCubiertas * 100)}%</td></tr>
+            ))}</tbody></table>
+          <table className="w-full text-left"><thead><tr className="text-gray-500"><th>Si exigimos confianza ≥</th><th>Documentos que irían solos</th><th>Precisión de esos documentos</th></tr></thead><tbody>
+            {bt.metricas.automatizable.map((a) => (
+              <tr key={a.umbral} className="border-t"><td>{Math.round(a.umbral * 100)}%</td><td>{Math.round(a.porcentajeDocumentos * 100)}% ({a.documentos})</td><td>{Math.round(a.precision * 100)}%</td></tr>
+            ))}</tbody></table>
+        </div>
+      )}
 
       <div>
         <h3 className="mb-1 text-sm font-medium">Trabajos recientes</h3>

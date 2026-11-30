@@ -4,7 +4,7 @@ import { exigirRol } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 /** Tipos de trabajo que una persona puede lanzar desde el panel (todos de LECTURA en Siigo). */
-const PERMITIDOS = new Set(["sync.maestros", "sync.balance", "entrenamiento.paso", "sync.incremental", "aprendizaje.reconstruir"]);
+const PERMITIDOS = new Set(["sync.maestros", "sync.balance", "entrenamiento.paso", "sync.incremental", "aprendizaje.reconstruir", "backtest.ejecutar"]);
 
 /** Encola un trabajo para el worker de 24 h. Body: { orgId, tipo, payload? } */
 export async function POST(req: Request) {
