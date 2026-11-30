@@ -1,0 +1,27 @@
+import { NextResponse } from "next/server";
+import { exigirRol } from "@/lib/auth";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+
+/** Resumen de compras cargadas (modo sombra), excepciones abiertas y avisos de notas crédito. GET ?orgId= */
+export async function GET(req: Request) {
+  const orgId = new URL(req.url).searchParams.get("orgId");
+  if (!orgId) return NextResponse.json({ error: "orgId obligatorio" }, { status: 400 });
+  const g = await exigirRol(orgId, ["admin", "contador", "auxiliar"]);
+  if ("error" in g) return g.error;
+  const db = supabaseAdmin();
+
+  const conteo = async (estado: string) => (await db.from("documentos_causacion").select("id", { count: "exact", head: true }).eq("org_id", orgId).eq("tipo", "compra").eq("estado", estado)).count ?? 0;
+  const [borrador, listo, excepcion] = await Promise.all([conteo("borrador"), conteo("listo"), conteo("excepcion")]);
+
+  const { data: ex } = await db.from("excepciones").select("id,motivo,detalle,opciones,documento_id,creada_en").eq("org_id", orgId).eq("estado", "abierta").neq("motivo", "nota_credito").order("creada_en", { ascending: false }).limit(60);
+  const ids = [...new Set((ex ?? []).map((e) => e.documento_id).filter(Boolean))];
+  const { data: docs } = ids.length ? await db.from("documentos_causacion").select("id,tercero_nit,fecha,total,propuesta->factura").eq("org_id", orgId).in("id", ids) : { data: [] as any[] };
+  const info = new Map((docs ?? []).map((d: any) => [d.id, { nit: d.tercero_nit, fecha: d.fecha, total: d.total, numero: d.factura?.numeroCompleto, proveedor: d.factura?.emisorNombre }]));
+
+  const { data: nc } = await db.from("excepciones").select("detalle,creada_en").eq("org_id", orgId).eq("estado", "abierta").eq("motivo", "nota_credito").order("creada_en", { ascending: false }).limit(100);
+  return NextResponse.json({
+    resumen: { borrador, listo, excepcion },
+    excepciones: (ex ?? []).map((e) => ({ id: e.id, motivo: e.motivo, mensaje: e.detalle?.mensaje, lineaNro: e.detalle?.lineaNro, opciones: e.opciones, doc: e.documento_id ? info.get(e.documento_id) : { numero: e.detalle?.numero, nit: e.detalle?.nit } })),
+    avisosNotasCredito: (nc ?? []).map((n) => n.detalle),
+  });
+}

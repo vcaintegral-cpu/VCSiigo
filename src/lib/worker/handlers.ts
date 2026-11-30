@@ -1,4 +1,5 @@
 import { sincronizarBalance } from "../balance/sync";
+import { proponerComprasPendientes } from "../compras/procesar";
 import { evaluarBacktest, partirPorFecha, type DocumentoHistorico } from "../learning/backtest";
 import type { PoliticaImpuestos } from "../learning/politica";
 import { descargarHistorico, reconstruirReglas, sincronizarMaestros, sincronizarNuevos } from "../learning/train";
@@ -83,6 +84,13 @@ export const HANDLERS: Record<string, Handler> = {
     const r = evaluarBacktest(entrenamiento, prueba, corte, (cfg?.politica_impuestos as PoliticaImpuestos | null) ?? null);
     const { error } = await db.from("backtests").insert({ org_id: job.org_id, corte, metricas: r });
     return error ? { ok: false, error: error.message } : { ok: true };
+  },
+
+  /** Calcula la propuesta de las compras cargadas (modo sombra: no envía nada a Siigo). */
+  "compras.proponer": async (job) => {
+    if (!job.org_id) return { ok: false, error: "Falta org_id" };
+    try { await proponerComprasPendientes(supabaseAdmin(), job.org_id); return { ok: true }; }
+    catch (e: any) { return { ok: false, error: String(e?.message ?? e), reintentarSeg: 300 }; }
   },
 
   "aprendizaje.reconstruir": async (job) => {
