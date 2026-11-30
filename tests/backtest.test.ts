@@ -26,7 +26,7 @@ describe("backtest", () => {
     const r = evaluarBacktest(entrenamiento, prueba, "2026-09-01");
     expect(r.porRol.gasto_costo).toMatchObject({ lineas: 3, cubiertas: 2 });
     expect(r.porRol.gasto_costo!.aciertos).toBeGreaterThanOrEqual(1);
-    expect(r.porRol.iva).toMatchObject({ lineas: 3, cubiertas: 2, aciertos: 2 }); // mismo IVA en todos los documentos
+    expect(r.porRol.iva).toMatchObject({ lineas: 3, cubiertas: 3, aciertos: 3 }); // el IVA se predice por contexto (cuenta + tarifa), también en un tercero nuevo
   });
   it("el tercero constante es automatizable a un umbral alto y el nuevo/dudoso no", () => {
     const { entrenamiento, prueba } = partirPorFecha([...train, ...test], "2026-09-01");
@@ -41,5 +41,28 @@ describe("backtest", () => {
     const r = evaluarBacktest(entrenamiento, [compra("111", "51359501", "2026-09-05")], "2026-09-01");
     expect(r.porRol.gasto_costo).toMatchObject({ cubiertas: 1, aciertos: 0 });
     expect(r.automatizable.find((a) => a.umbral === 0.7)!.precision).toBe(0);
+  });
+});
+
+describe("impuesto según el contexto (cuenta + tarifa)", () => {
+  const doc = (nit: string, cuenta: string, ivaId: number, f: string) => ({
+    tipo: "compra" as const, fecha: f,
+    crudo: { date: f, supplier: { identification: nit }, items: [{ type: "Account", code: cuenta, description: "x", total: 100,
+      taxes: [{ id: ivaId, name: "IVA", type: "IVA", percentage: 19, value: 19 }] }] },
+  });
+  it("elige 'IVA Gastos' para cuentas 5195 y 'IVA compras' para 6135, incluso en un tercero nuevo", () => {
+    const train = [
+      ...["01", "02", "03", "04", "05"].map((m, i) => doc(String(100 + i), "51959501", 41617, `2026-${m}-10`)),
+      ...["01", "02", "03", "04", "05"].map((m, i) => doc(String(200 + i), "61359501", 8977, `2026-${m}-11`)),
+    ];
+    const test = [doc("999", "51959501", 41617, "2026-09-01"), doc("998", "61359501", 8977, "2026-09-02")];
+    const r = evaluarBacktest(train, test, "2026-09-01");
+    expect(r.porRol.iva).toMatchObject({ lineas: 2, cubiertas: 2, aciertos: 2 });
+  });
+  it("el tercero con IVA mezclado se resuelve por la cuenta y los errores quedan listados", () => {
+    const train = ["01", "02", "03", "04"].flatMap((m) => [doc("111", "51959501", 41617, `2026-${m}-10`), doc("111", "61359501", 8977, `2026-${m}-11`)]);
+    const r = evaluarBacktest(train, [doc("111", "51959501", 41617, "2026-09-01"), doc("111", "61359501", 41617, "2026-09-02")], "2026-09-01");
+    expect(r.porRol.iva!.aciertos).toBe(1);
+    expect(r.peoresTerceros[0]).toMatchObject({ nit: "111" });
   });
 });

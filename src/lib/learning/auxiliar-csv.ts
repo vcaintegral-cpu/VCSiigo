@@ -94,6 +94,7 @@ export function lineasDeAuxiliarCsv(csv: string, tipoForzado?: TipoDocumento) {
       concepto: col.detalle ? normalizarConcepto(r[col.detalle]) : "",
       tarifa: null,
       impuestoId: null,
+      cuentaBase: "",
       centroCosto: col.centro ? String(r[col.centro] || "") || null : null,
     };
     (porDoc.get(key) ?? porDoc.set(key, []).get(key)!).push(l);

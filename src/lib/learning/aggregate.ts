@@ -1,11 +1,16 @@
 import { calcularConfianza } from "./confidence";
 import type { LineaContable, ReglaCalculada } from "./types";
 
+/** Separador de la clave de grupo: el concepto de contexto de impuesto contiene "|" (ctx4:5195|19). */
+const SEP = "\u001f";
 const ROLES_CON_CONCEPTO = new Set(["gasto_costo", "ingreso", "activo"]);
 /** Roles cuya regla vale por su impuesto/tarifa aunque la línea no traiga cuenta contable. */
 const ROLES_DE_IMPUESTO = new Set(["iva", "retefuente", "reteica", "reteiva", "autorretencion", "impoconsumo"]);
 /** Una regla por concepto necesita al menos esta evidencia; con 1 sola observación es ruido y llena la tabla. */
 const MIN_EVIDENCIA_CONCEPTO = 2;
+
+/** Clave de concepto para reglas de impuesto por contexto: ctx4:5195|19 (prefijo de cuenta + tarifa). */
+export const claveContextoImpuesto = (prefijo: number, cuenta: string, tarifa: number) => `ctx${prefijo}:${cuenta.slice(0, prefijo)}|${tarifa}`;
 
 function moda<T>(valores: T[]): T | null {
   if (!valores.length) return null;
@@ -25,7 +30,7 @@ export function agregarReglas(lineas: LineaContable[], hoy = new Date()): ReglaC
   const grupos = new Map<string, { total: number; patrones: Map<string, Acum>; meta: LineaContable }>();
 
   const agregar = (l: LineaContable, concepto: string) => {
-    const gk = [l.terceroNit, l.tipoDocumento, l.rol, concepto].join("|");
+    const gk = [l.terceroNit, l.tipoDocumento, l.rol, concepto].join(SEP);
     let g = grupos.get(gk);
     if (!g) {
       g = { total: 0, patrones: new Map(), meta: l };
@@ -53,12 +58,21 @@ export function agregarReglas(lineas: LineaContable[], hoy = new Date()): ReglaC
     // Solo se conservan las líneas de impuesto, que valen por su `impuesto_id` y tarifa.
     if (!l.cuenta && !(ROLES_DE_IMPUESTO.has(l.rol) && (l.impuestoId || l.tarifa != null))) continue;
     agregar(l, "");
+    // Contexto del impuesto: el id correcto depende de la cuenta de la línea (p. ej. "IVA Gastos 19%" vs "IVA compras 19%")
+    // y de la tarifa. Se aprende por tercero y también global de la empresa (tercero "*").
+    if (ROLES_DE_IMPUESTO.has(l.rol) && l.cuentaBase && l.tarifa != null) {
+      for (const pref of [4, 2]) {
+        const ctx = claveContextoImpuesto(pref, l.cuentaBase, l.tarifa);
+        agregar(l, ctx);
+        agregar({ ...l, terceroNit: "*" }, ctx);
+      }
+    }
     if (l.concepto && ROLES_CON_CONCEPTO.has(l.rol)) agregar(l, l.concepto);
   }
 
   const reglas: ReglaCalculada[] = [];
   for (const [gk, g] of grupos) {
-    const concepto = gk.split("|")[3];
+    const concepto = gk.split(SEP)[3] ?? "";
     for (const [pk, a] of g.patrones) {
       const [cuenta, naturaleza, impuestoId] = pk.split("|");
       reglas.push({
