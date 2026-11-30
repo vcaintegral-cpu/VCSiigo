@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 
 type Org = { id: string; nombre: string; nit?: string; rol: string };
 type Metricas = {
-  corte: string; documentosEntrenamiento: number; documentosPrueba: number; documentosSinLineasEvaluables: number; lineasEvaluadas: number;
+  corte: string; documentosEntrenamiento: number; documentosPrueba: number; documentosSinLineasEvaluables: number; lineasEvaluadas: number; lineasIvaPorPolitica?: number;
   porRol: Record<string, { lineas: number; cubiertas: number; aciertos: number; precisionCubiertas: number }>;
   calibracion: { desde: number; hasta: number; lineas: number; precision: number }[];
   automatizable: { umbral: number; documentos: number; porcentajeDocumentos: number; precision: number }[];
@@ -97,7 +97,7 @@ export function PanelSiigo({ org }: { org: Org }) {
       {bt && (
         <div className="space-y-2 rounded border bg-gray-50 p-3 text-xs">
           <h3 className="text-sm font-medium">Acierto del motor (corte {bt.metricas.corte})</h3>
-          <p>Entrenó con {bt.metricas.documentosEntrenamiento} documentos y probó con {bt.metricas.documentosPrueba} posteriores ({bt.metricas.lineasEvaluadas} líneas evaluadas; {bt.metricas.documentosSinLineasEvaluables} documentos sin líneas evaluables).</p>
+          <p>Entrenó con {bt.metricas.documentosEntrenamiento} documentos y probó con {bt.metricas.documentosPrueba} posteriores ({bt.metricas.lineasEvaluadas} líneas evaluadas{bt.metricas.lineasIvaPorPolitica ? `, ${bt.metricas.lineasIvaPorPolitica} líneas de IVA fijadas por la política de la empresa` : ""}; {bt.metricas.documentosSinLineasEvaluables} documentos sin líneas evaluables).</p>
           <table className="w-full text-left"><thead><tr className="text-gray-500"><th>Qué se predice</th><th>Líneas</th><th>Con regla</th><th>Acierto (con regla)</th></tr></thead><tbody>
             {Object.entries(bt.metricas.porRol).map(([rol, v]) => (
               <tr key={rol} className="border-t"><td>{rol}</td><td>{v.lineas}</td><td>{Math.round((v.cubiertas / Math.max(v.lineas, 1)) * 100)}%</td><td>{Math.round(v.precisionCubiertas * 100)}%</td></tr>

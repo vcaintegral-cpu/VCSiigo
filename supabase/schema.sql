@@ -337,6 +337,7 @@ create table if not exists empresa_config (
   tipo_comprobante_rp int,
   tipo_comprobante_fc int,
   tipo_comprobante_ds int,
+  politica_impuestos jsonb,                              -- p. ej. {"iva_compras":{"19":8977,"5":8978}} (IVA descontable unificado)
   hora_inicio time default '18:00',
   hora_fin time default '07:00',
   actualizado_en timestamptz not null default now()
@@ -535,3 +536,5 @@ create index if not exists backtests_org_idx on backtests(org_id, creado_en desc
 alter table backtests enable row level security;
 drop policy if exists backtests_select on backtests;
 create policy backtests_select on backtests for select using (es_miembro(org_id));
+
+alter table empresa_config add column if not exists politica_impuestos jsonb;

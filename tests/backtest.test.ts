@@ -111,3 +111,27 @@ describe("impuesto por producto (líneas Product sin cuenta contable)", () => {
     expect(r.porRol.iva).toMatchObject({ aciertos: 1 });
   });
 });
+
+describe("política de IVA de la empresa (unificar el IVA descontable)", () => {
+  const doc = (nit: string, ivaId: number, f: string) => ({
+    tipo: "compra" as const, fecha: f,
+    crudo: { date: f, supplier: { identification: nit }, items: [{ type: "Account", code: "51959501", description: "x", total: 100,
+      taxes: [{ id: ivaId, name: "IVA", type: "IVA", percentage: 19, value: 19 }] }] },
+  });
+  const train = ["01", "02", "03", "04", "05"].map((m) => doc("901", 8977, `2026-${m}-10`));
+  const test = [doc("901", 41566, "2026-09-01"), doc("901", 41566, "2026-09-02")];
+  it("sin política, un cambio de IVA cuenta como error", () => {
+    expect(evaluarBacktest(train, test, "2026-09-01").porRol.iva!.aciertos).toBe(0);
+  });
+  it("con política el IVA no se predice ni se mide, y el documento puede pasar por la cuenta", () => {
+    const r = evaluarBacktest(train, test, "2026-09-01", { iva_compras: { "19": 8977 } });
+    expect(r.porRol.iva).toBeUndefined();
+    expect(r.lineasIvaPorPolitica).toBe(2);
+    expect(r.automatizable.find((a) => a.umbral === 0.5)).toMatchObject({ documentos: 2, precision: 1 });
+  });
+  it("una tarifa sin política se sigue prediciendo", () => {
+    const r = evaluarBacktest(train, test, "2026-09-01", { iva_compras: { "5": 8978 } });
+    expect(r.lineasIvaPorPolitica).toBe(0);
+    expect(r.porRol.iva).toBeDefined();
+  });
+});
