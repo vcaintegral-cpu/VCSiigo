@@ -33,6 +33,8 @@ export type EntradaPropuesta = {
   tercerosSiigo: Set<string>;                          // NIT (sin DV) que ya existen en Siigo
   duplicados: Set<string>;                             // claveDuplicado(...) de las compras ya registradas en Siigo
   nitEmpresa?: string;
+  /** La factura ya fue ubicada en Siigo por otra vía (p. ej. por valor y fecha cuando la persona no digitó el número del proveedor). */
+  yaEnSiigoExterno?: boolean;
 };
 
 export type LineaPropuesta = { nro: number; descripcion: string; cuenta: string | null; confianzaCuenta: number | null; /** mejor cuenta aprendida aunque no supere el umbral (para medir en modo sombra) */ cuentaSugerida: string | null; iva: { id: string; tarifa: number } | null; base: number };
@@ -64,10 +66,11 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
   const vacia = (estado: Propuesta["estado"] = "excepcion"): Propuesta => ({ estado, yaEnSiigo: false, retefuenteId: null, confianza: 0, excepciones: ex, lineas: [], totalNeto: null, payload: null });
 
   // 1) Controles del documento
-  for (const p of validarFacturaRecibida(f, { nitEmpresa: e.nitEmpresa })) ex.push({ motivo: p.codigo, mensaje: p.mensaje });
+  // "vencimiento_anterior" es un defecto del documento, no impide causarlo: se usa la fecha de la factura como vencimiento.
+  for (const p of validarFacturaRecibida(f, { nitEmpresa: e.nitEmpresa })) if (p.codigo !== "vencimiento_anterior") ex.push({ motivo: p.codigo, mensaje: p.mensaje });
   if (f.esNotaCredito) return vacia();
   if (!f.lineas.length) return vacia();
-  const yaEnSiigo = e.duplicados.has(claveDuplicado(f.emisorNit, f.prefijo, f.numero));
+  const yaEnSiigo = !!e.yaEnSiigoExterno || e.duplicados.has(claveDuplicado(f.emisorNit, f.prefijo, f.numero));
   if (!e.tercerosSiigo.has(f.emisorNit)) ex.push({ motivo: "tercero_inexistente", mensaje: `El proveedor ${f.emisorNit} (${f.emisorNombre}) no existe en Siigo` });
   if (f.moneda && f.moneda !== "COP") ex.push({ motivo: "moneda_extranjera", mensaje: `Moneda ${f.moneda}: requiere revisión` });
   if (f.reteIva !== 0 || f.reteIca !== 0 || f.reteRenta !== 0) ex.push({ motivo: "retencion_declarada", mensaje: "El documento declara retenciones (ReteIVA/ReteICA/Rete renta): requiere revisión" });
@@ -151,7 +154,7 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
       type: "Account", code: lineas[i]!.cuenta, description: l.descripcion.slice(0, 250), quantity: l.cantidad, price: l.precioUnitario,
       taxes: [...(lineas[i]!.iva ? [{ id: Number(lineas[i]!.iva!.id) }] : []), ...(retId ? [{ id: Number(retId) }] : [])],
     })),
-    payments: [{ id: config.medioPagoId, value: totalNeto, due_date: f.fechaVencimiento || f.fecha }],
+    payments: [{ id: config.medioPagoId, value: totalNeto, due_date: f.fechaVencimiento && f.fechaVencimiento >= f.fecha ? f.fechaVencimiento : f.fecha }],
   };
   return { ...base, estado: yaEnSiigo ? "ya_en_siigo" : "listo", confianza, excepciones: [], payload };
 }

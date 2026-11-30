@@ -24,6 +24,11 @@ export async function GET(req: Request) {
     noComparables: comps.filter((x) => !x.c || x.c.resultado === "no_comparable").length,
     diferencias: comps.filter((x) => x.c?.resultado === "difiere").slice(0, 15).map((x) => ({ nit: x.tercero_nit, numero: x.f?.numeroCompleto, proveedor: x.f?.emisorNombre, diferencias: x.c.diferencias })),
   };
+  // Estado de cada factura del archivo: ya en Siigo (y por qué vía se encontró) y las que NO se encontraron
+  const { data: lst } = await db.from("documentos_causacion").select("estado,tercero_nit,fecha,total,f:propuesta->factura,c:propuesta->resultado->comparacion,m:propuesta->resultado->coincidenciaSiigo").eq("org_id", orgId).eq("tipo", "compra").in("estado", ["ya_en_siigo", "listo", "excepcion"]).order("fecha", { ascending: false }).limit(1000);
+  const fila = (x: any) => ({ numero: x.f?.numeroCompleto, proveedor: x.f?.emisorNombre ?? x.tercero_nit, nit: x.tercero_nit, fecha: x.fecha, total: x.total, por: x.m?.por ?? null, resultado: x.c?.resultado ?? null });
+  const yaLista = (lst ?? []).filter((x: any) => x.estado === "ya_en_siigo").map(fila);
+  const noEncontradas = (lst ?? []).filter((x: any) => x.estado !== "ya_en_siigo").map((x: any) => ({ ...fila(x), estado: x.estado }));
   const { data: motivos } = await db.from("excepciones").select("motivo").eq("org_id", orgId).eq("estado", "abierta").neq("motivo", "nota_credito").limit(5000);
   const porMotivo: Record<string, number> = {};
   for (const m of motivos ?? []) porMotivo[m.motivo] = (porMotivo[m.motivo] ?? 0) + 1;
@@ -36,7 +41,9 @@ export async function GET(req: Request) {
   const { data: nc } = await db.from("excepciones").select("detalle,creada_en").eq("org_id", orgId).eq("estado", "abierta").eq("motivo", "nota_credito").order("creada_en", { ascending: false }).limit(100);
   return NextResponse.json({
     resumen: { borrador, listo, excepcion },
-    yaEnSiigo,
+    yaEnSiigo: { ...yaEnSiigo, porNumero: yaLista.filter((x) => x.por === "numero").length, porValor: yaLista.filter((x) => x.por === "valor").length },
+    yaEnSiigoLista: yaLista.slice(0, 150),
+    noEncontradasEnSiigo: noEncontradas.slice(0, 150),
     porMotivo,
     excepciones: (ex ?? []).map((e) => ({ id: e.id, motivo: e.motivo, mensaje: e.detalle?.mensaje, lineaNro: e.detalle?.lineaNro, opciones: e.opciones, doc: e.documento_id ? info.get(e.documento_id) : { numero: e.detalle?.numero, nit: e.detalle?.nit } })),
     avisosNotasCredito: (nc ?? []).map((n) => n.detalle),

@@ -12,8 +12,10 @@ type Metricas = {
 };
 type ResumenCompras = {
   resumen: { borrador: number; listo: number; excepcion: number };
-  yaEnSiigo?: { total: number; coinciden: number; autoCorrectas: number; difieren: number; noComparables: number; diferencias: { nit?: string; numero?: string; proveedor?: string; diferencias: string[] }[] };
+  yaEnSiigo?: { porNumero?: number; porValor?: number; total: number; coinciden: number; autoCorrectas: number; difieren: number; noComparables: number; diferencias: { nit?: string; numero?: string; proveedor?: string; diferencias: string[] }[] };
   porMotivo?: Record<string, number>;
+  yaEnSiigoLista?: { numero?: string; proveedor?: string; fecha?: string; total?: number; por?: string | null; resultado?: string | null }[];
+  noEncontradasEnSiigo?: { numero?: string; proveedor?: string; fecha?: string; total?: number; estado?: string }[];
   excepciones: { id: string; motivo: string; mensaje?: string; lineaNro?: number | null; opciones?: { valor: string; confianza: number; evidencia: number }[] | null; doc?: { nit?: string; numero?: string; proveedor?: string; fecha?: string; total?: number } }[];
   avisosNotasCredito: { numero?: string; nit?: string; proveedor?: string; total?: number; fecha?: string }[];
 };
@@ -146,6 +148,16 @@ export function PanelSiigo({ org }: { org: Org }) {
                 </details>
               )}
             </div>
+          )}
+          {compras.noEncontradasEnSiigo && compras.noEncontradasEnSiigo.length > 0 && (
+            <details open><summary className="cursor-pointer font-medium">NO encontradas en Siigo ({compras.noEncontradasEnSiigo.length}): verifique si de verdad faltan</summary>
+              <ul className="mt-1 columns-2">{compras.noEncontradasEnSiigo.map((n, i) => <li key={i}>{n.numero} · {n.proveedor} · {n.fecha} · {n.total?.toLocaleString("es-CO")} <span className="text-gray-500">({n.estado})</span></li>)}</ul>
+            </details>
+          )}
+          {compras.yaEnSiigoLista && compras.yaEnSiigoLista.length > 0 && (
+            <details><summary className="cursor-pointer">Ya registradas en Siigo ({compras.yaEnSiigoLista.length}; {compras.yaEnSiigo?.porNumero ?? 0} por número, {compras.yaEnSiigo?.porValor ?? 0} por valor y fecha, el resto por dígitos del número)</summary>
+              <ul className="mt-1 columns-2">{compras.yaEnSiigoLista.map((n, i) => <li key={i}>{n.numero} · {n.proveedor} · {n.fecha} · {n.por === "valor" ? "por valor" : n.por === "digitos" ? "por dígitos del número" : "por número"} · {n.resultado ?? ""}</li>)}</ul>
+            </details>
           )}
           {compras.porMotivo && Object.keys(compras.porMotivo).length > 0 && (
             <p>Excepciones por motivo: {Object.entries(compras.porMotivo).sort((a, b) => b[1] - a[1]).map(([m, n]) => `${m} (${n})`).join(" · ")}</p>
