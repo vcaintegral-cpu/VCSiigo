@@ -7,6 +7,7 @@ type Metricas = {
   porRol: Record<string, { lineas: number; cubiertas: number; aciertos: number; precisionCubiertas: number }>;
   calibracion: { desde: number; hasta: number; lineas: number; precision: number }[];
   automatizable: { umbral: number; documentos: number; porcentajeDocumentos: number; precision: number }[];
+  peoresTerceros?: { nit: string; lineas: number; errores: number }[];
 };
 type Job = { id: number; tipo: string; estado: string; intentos: number; ultimo_error: string | null; creado_en: string; terminado_en: string | null };
 
@@ -104,6 +105,11 @@ export function PanelSiigo({ org }: { org: Org }) {
             {bt.metricas.automatizable.map((a) => (
               <tr key={a.umbral} className="border-t"><td>{Math.round(a.umbral * 100)}%</td><td>{Math.round(a.porcentajeDocumentos * 100)}% ({a.documentos})</td><td>{Math.round(a.precision * 100)}%</td></tr>
             ))}</tbody></table>
+          {bt.metricas.peoresTerceros && bt.metricas.peoresTerceros.length > 0 && (
+            <details><summary className="cursor-pointer">Terceros donde más se equivoca ({bt.metricas.peoresTerceros.length})</summary>
+              <ul className="mt-1 columns-2">{bt.metricas.peoresTerceros.map((t) => <li key={t.nit}>{t.nit}: {t.errores} de {t.lineas} líneas</li>)}</ul>
+            </details>
+          )}
         </div>
       )}
 

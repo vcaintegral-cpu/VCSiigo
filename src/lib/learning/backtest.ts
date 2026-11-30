@@ -3,7 +3,7 @@
  * Se entrena solo con documentos anteriores a la fecha de corte y se predice la cuenta de cada línea y el
  * impuesto (id) de cada línea de IVA/retención de los documentos posteriores. Nada se envía a Siigo.
  */
-import { agregarReglas } from "./aggregate";
+import { agregarReglas, claveContextoImpuesto } from "./aggregate";
 import { lineasDeDocumento } from "./extract";
 import type { LineaContable, ReglaCalculada, RolLinea, TipoDocumento } from "./types";
 
@@ -36,9 +36,20 @@ export function predecirCuenta(ix: Indice, l: LineaContable): Prediccion | null 
   return mejor(cands.filter((r) => r.cuentaPuc !== ""), (r) => r.cuentaPuc);
 }
 
-/** Id de impuesto predicho para una línea de IVA o retención: la regla general del tercero de mayor confianza. */
+/**
+ * Id de impuesto predicho para una línea de IVA o retención. Candidatas (gana la de mayor confianza):
+ * la regla general del tercero, la regla del tercero para ese contexto (cuenta + tarifa) y la regla global
+ * de la empresa para ese contexto. Esto resuelve que existan varios impuestos con el mismo porcentaje.
+ */
 export function predecirImpuesto(ix: Indice, l: LineaContable): Prediccion | null {
-  const cands = (ix.get(`${l.terceroNit}|${l.tipoDocumento}|${l.rol}`) ?? []).filter((r) => r.concepto === "" && r.impuestoId !== "");
+  const k = (nit: string) => `${nit}|${l.tipoDocumento}|${l.rol}`;
+  const cands = (ix.get(k(l.terceroNit)) ?? []).filter((r) => r.concepto === "" && r.impuestoId !== "");
+  if (l.cuentaBase && l.tarifa != null) {
+    for (const pref of [4, 2]) {
+      const ctx = claveContextoImpuesto(pref, l.cuentaBase, l.tarifa);
+      for (const nit of [l.terceroNit, "*"]) cands.push(...(ix.get(k(nit)) ?? []).filter((r) => r.concepto === ctx && r.impuestoId !== ""));
+    }
+  }
   return mejor(cands, (r) => r.impuestoId);
 }
 
@@ -53,6 +64,8 @@ export type ResultadoBacktest = {
   porRol: Record<string, { lineas: number; cubiertas: number; aciertos: number; precisionCubiertas: number }>;
   calibracion: { desde: number; hasta: number; lineas: number; precision: number }[];
   automatizable: { umbral: number; documentos: number; porcentajeDocumentos: number; precision: number }[];
+  /** Terceros con más líneas equivocadas: dónde mirar primero para mejorar el motor. */
+  peoresTerceros: { nit: string; lineas: number; errores: number }[];
 };
 
 const BUCKETS: [number, number][] = [[0.9, 1.01], [0.8, 0.9], [0.6, 0.8], [0.4, 0.6], [0, 0.4]];
@@ -66,6 +79,7 @@ export function evaluarBacktest(entrenamiento: DocumentoHistorico[], prueba: Doc
   const porRol: ResultadoBacktest["porRol"] = {};
   const cal = BUCKETS.map(([desde, hasta]) => ({ desde, hasta, lineas: 0, aciertos: 0 }));
   const docs: Item[][] = [];
+  const porTercero = new Map<string, { lineas: number; errores: number }>();
   let sinEvaluables = 0, lineasEvaluadas = 0;
 
   for (const d of prueba) {
@@ -77,6 +91,8 @@ export function evaluarBacktest(entrenamiento: DocumentoHistorico[], prueba: Doc
       else continue;
       const it: Item = { rol: l.rol, cubierto: !!pred, acierto: !!pred && pred.valor === real, confianza: pred?.confianza ?? 0 };
       items.push(it);
+      const pt = porTercero.get(l.terceroNit) ?? porTercero.set(l.terceroNit, { lineas: 0, errores: 0 }).get(l.terceroNit)!;
+      pt.lineas++; if (it.cubierto && !it.acierto) pt.errores++;
       lineasEvaluadas++;
       const r = (porRol[l.rol] ??= { lineas: 0, cubiertas: 0, aciertos: 0, precisionCubiertas: 0 });
       r.lineas++; if (it.cubierto) r.cubiertas++; if (it.acierto) r.aciertos++;
@@ -93,6 +109,7 @@ export function evaluarBacktest(entrenamiento: DocumentoHistorico[], prueba: Doc
 
   return {
     corte, documentosEntrenamiento: entrenamiento.length, documentosPrueba: prueba.length, documentosSinLineasEvaluables: sinEvaluables, lineasEvaluadas,
+    peoresTerceros: [...porTercero.entries()].filter(([, v]) => v.errores > 0).sort((a, b) => b[1].errores - a[1].errores).slice(0, 15).map(([nit, v]) => ({ nit, ...v })),
     porRol, calibracion: cal.map((c) => ({ desde: c.desde, hasta: Math.min(c.hasta, 1), lineas: c.lineas, precision: pct(c.aciertos, c.lineas) })), automatizable,
   };
 }

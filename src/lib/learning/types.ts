@@ -37,6 +37,8 @@ export type LineaContable = {
   tarifa: number | null; // % observado para iva / retenciones
   /** ID del impuesto en Siigo (taxes[].id). Crítico: hay varios IVA 19 % distintos (compras, servicios, gastos...). */
   impuestoId: string | null;
+  /** Cuenta de la línea de gasto/ingreso a la que pertenece este impuesto (contexto para elegir el impuesto correcto). */
+  cuentaBase: string;
   centroCosto: string | null;
 };
 
