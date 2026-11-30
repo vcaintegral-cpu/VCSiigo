@@ -71,7 +71,7 @@ describe("extracción y agregación", () => {
     const r = agregarReglas(lineasDeFactura("compra", doc));
     expect(r.find((x) => x.rolLinea === "iva")?.tarifa).toBe(19);
     expect(r.find((x) => x.rolLinea === "retefuente")?.tarifa).toBe(2.5);
-    expect(r.find((x) => x.rolLinea === "gasto_costo")?.cuentaPuc).toBe(""); // payload sin cuenta
+    expect(r.find((x) => x.rolLinea === "gasto_costo")).toBeUndefined(); // sin cuenta contable no hay precedente de cuenta
   });
 });
 
@@ -134,5 +134,23 @@ describe("ID de impuesto (varios IVA 19 % distintos en Siigo)", () => {
   it("comprobantes: la línea de impuesto aporta id y porcentaje", () => {
     const r = lineasDeAsiento("comprobante", { date: "2026-10-01", items: [{ account: { code: "24082502", movement: "Debit" }, customer: { identification: "900111222" }, tax: { id: 8977, type: "IVA", percentage: 19, base_value: 1000 }, value: 190 }] });
     expect(r[0]).toMatchObject({ impuestoId: "8977", tarifa: 19, rol: "iva" });
+  });
+});
+
+describe("calidad de las reglas (primer entrenamiento real: 29.654 reglas de ingreso sin cuenta)", () => {
+  it("no genera reglas de cuenta para líneas sin cuenta, pero conserva las de impuesto", () => {
+    const venta = { date: "2026-10-01", customer: { identification: "800111222" }, items: [
+      { code: "P1", description: "Producto uno", total: 100, taxes: [{ id: 8977, name: "IVA compras 19%", type: "IVA", percentage: 19, value: 19 }] }] };
+    const r = agregarReglas(lineasDeFactura("venta", venta));
+    expect(r.some((x) => x.rolLinea === "ingreso")).toBe(false);
+    expect(r.find((x) => x.rolLinea === "iva")).toMatchObject({ impuestoId: "8977", tarifa: 19 });
+  });
+  it("descarta reglas por concepto con una sola observación", () => {
+    const doc = (d: string) => ({ date: "2026-10-01", supplier: { identification: "800123456" }, items: [{ type: "Account", code: "51959501", description: d, total: 10 }] });
+    const lineas = [doc("Servicio de aseo"), doc("Servicio de aseo"), doc("Papeleria varia")].flatMap((d) => lineasDeFactura("compra", d));
+    const r = agregarReglas(lineas).filter((x) => x.rolLinea === "gasto_costo");
+    expect(r.filter((x) => x.concepto === "")).toHaveLength(1); // la regla general se conserva
+    expect(r.some((x) => x.concepto === "servicio aseo")).toBe(true); // 2 observaciones
+    expect(r.some((x) => x.concepto === "papeleria varia")).toBe(false); // 1 observación
   });
 });

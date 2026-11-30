@@ -74,6 +74,7 @@ export function PanelSiigo({ org }: { org: Org }) {
             <label className="text-sm">Histórico desde</label>
             <input type="date" className="rounded border p-2" value={desde} onChange={(e) => setDesde(e.target.value)} />
             <button disabled={busy} onClick={() => encolar("entrenamiento.paso", { desde, reiniciar: true })} className="rounded bg-blue-700 px-3 py-2 text-white disabled:opacity-50">Descargar histórico y aprender</button>
+            <button disabled={busy} onClick={() => encolar("aprendizaje.reconstruir")} className="rounded border px-3 py-2 disabled:opacity-50" title="Vuelve a calcular las reglas con lo ya descargado, sin llamar a Siigo">Reconstruir reglas</button>
           </div>
         </div>
       )}
