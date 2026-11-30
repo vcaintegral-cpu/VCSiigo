@@ -8,7 +8,7 @@ import { lineasDeDocumento } from "./extract";
 import type { LineaContable, ReglaCalculada, RolLinea, TipoDocumento } from "./types";
 
 export type DocumentoHistorico = { tipo: TipoDocumento; crudo: Record<string, any> };
-export type Prediccion = { valor: string; confianza: number };
+export type Prediccion = { valor: string; confianza: number; evidencia: number };
 
 const ROLES_CUENTA = new Set<RolLinea>(["gasto_costo", "ingreso", "activo"]);
 const ROLES_IMPUESTO = new Set<RolLinea>(["iva", "retefuente", "reteica", "reteiva", "autorretencion", "impoconsumo"]);
@@ -26,7 +26,7 @@ export const indexarReglas = (reglas: ReglaCalculada[]): Indice => {
 const mejor = (cands: ReglaCalculada[], valor: (r: ReglaCalculada) => string): Prediccion | null => {
   let b: ReglaCalculada | null = null;
   for (const r of cands) if (!b || r.confianza > b.confianza) b = r;
-  return b ? { valor: valor(b), confianza: b.confianza } : null;
+  return b ? { valor: valor(b), confianza: b.confianza, evidencia: b.evidenciaN } : null;
 };
 
 /** Cuenta predicha para una línea de gasto/ingreso/activo: la regla (por concepto o general) de mayor confianza. */
@@ -37,23 +37,31 @@ export function predecirCuenta(ix: Indice, l: LineaContable): Prediccion | null 
 }
 
 /**
- * Id de impuesto predicho para una línea de IVA o retención. Candidatas (gana la de mayor confianza):
- * la regla general del tercero, la regla del tercero para ese contexto (cuenta + tarifa) y la regla global
- * de la empresa para ese contexto. Esto resuelve que existan varios impuestos con el mismo porcentaje.
+ * Id de impuesto predicho para una línea de IVA o retención.
+ *  1) Evidencia PROPIA del tercero (regla general o por contexto cuenta+tarifa): se usa si tiene ≥3 observaciones y confianza ≥ 0,5.
+ *  2) Si no, la mejor entre la propia y la GLOBAL de la empresa para ese contexto (un tercero nuevo o con poco historial).
+ * Las reglas solo cuentan si su tarifa coincide con la de la línea (un tercero puede usar IVA 19 % y 5 % con distintos ids).
+ * (Primera versión: la regla global le ganaba a la del tercero y el acierto de IVA bajó de 60 % a 57 %.)
  */
 export function predecirImpuesto(ix: Indice, l: LineaContable): Prediccion | null {
   const k = (nit: string) => `${nit}|${l.tipoDocumento}|${l.rol}`;
-  const cands = (ix.get(k(l.terceroNit)) ?? []).filter((r) => r.concepto === "" && r.impuestoId !== "");
+  const tarifaOk = (r: ReglaCalculada) => r.tarifa == null || l.tarifa == null || r.tarifa === l.tarifa;
+  const propias = (ix.get(k(l.terceroNit)) ?? []).filter((r) => r.concepto === "" && r.impuestoId !== "" && tarifaOk(r));
+  const globales: ReglaCalculada[] = [];
   if (l.cuentaBase && l.tarifa != null) {
     for (const pref of [4, 2]) {
       const ctx = claveContextoImpuesto(pref, l.cuentaBase, l.tarifa);
-      for (const nit of [l.terceroNit, "*"]) cands.push(...(ix.get(k(nit)) ?? []).filter((r) => r.concepto === ctx && r.impuestoId !== ""));
+      propias.push(...(ix.get(k(l.terceroNit)) ?? []).filter((r) => r.concepto === ctx && r.impuestoId !== ""));
+      globales.push(...(ix.get(k("*")) ?? []).filter((r) => r.concepto === ctx && r.impuestoId !== ""));
     }
   }
-  return mejor(cands, (r) => r.impuestoId);
+  const propia = mejor(propias, (r) => r.impuestoId);
+  if (propia && propia.evidencia >= 3 && propia.confianza >= 0.5) return propia;
+  return mejor([...propias, ...globales], (r) => r.impuestoId);
 }
 
 type Item = { rol: RolLinea; cubierto: boolean; acierto: boolean; confianza: number };
+export type ErrorFrecuente = { rol: string; cuentaBase4: string; tarifa: number | null; predicho: string; real: string; n: number };
 
 export type ResultadoBacktest = {
   corte: string;
@@ -66,6 +74,8 @@ export type ResultadoBacktest = {
   automatizable: { umbral: number; documentos: number; porcentajeDocumentos: number; precision: number }[];
   /** Terceros con más líneas equivocadas: dónde mirar primero para mejorar el motor. */
   peoresTerceros: { nit: string; lineas: number; errores: number }[];
+  /** Los patrones de error más repetidos (qué se predijo vs qué era), para saber QUÉ aprender y no solo en quién falla. */
+  erroresFrecuentes: ErrorFrecuente[];
 };
 
 const BUCKETS: [number, number][] = [[0.9, 1.01], [0.8, 0.9], [0.6, 0.8], [0.4, 0.6], [0, 0.4]];
@@ -80,6 +90,7 @@ export function evaluarBacktest(entrenamiento: DocumentoHistorico[], prueba: Doc
   const cal = BUCKETS.map(([desde, hasta]) => ({ desde, hasta, lineas: 0, aciertos: 0 }));
   const docs: Item[][] = [];
   const porTercero = new Map<string, { lineas: number; errores: number }>();
+  const errores = new Map<string, ErrorFrecuente>();
   let sinEvaluables = 0, lineasEvaluadas = 0;
 
   for (const d of prueba) {
@@ -92,7 +103,14 @@ export function evaluarBacktest(entrenamiento: DocumentoHistorico[], prueba: Doc
       const it: Item = { rol: l.rol, cubierto: !!pred, acierto: !!pred && pred.valor === real, confianza: pred?.confianza ?? 0 };
       items.push(it);
       const pt = porTercero.get(l.terceroNit) ?? porTercero.set(l.terceroNit, { lineas: 0, errores: 0 }).get(l.terceroNit)!;
-      pt.lineas++; if (it.cubierto && !it.acierto) pt.errores++;
+      pt.lineas++;
+      if (it.cubierto && !it.acierto) {
+        pt.errores++;
+        const cb4 = l.cuentaBase.slice(0, 4) || "sin-cuenta";
+        const key = [l.rol, cb4, l.tarifa, pred!.valor, real].join("|");
+        const e = errores.get(key) ?? errores.set(key, { rol: l.rol, cuentaBase4: cb4, tarifa: l.tarifa, predicho: pred!.valor, real, n: 0 }).get(key)!;
+        e.n++;
+      }
       lineasEvaluadas++;
       const r = (porRol[l.rol] ??= { lineas: 0, cubiertas: 0, aciertos: 0, precisionCubiertas: 0 });
       r.lineas++; if (it.cubierto) r.cubiertas++; if (it.acierto) r.aciertos++;
@@ -110,6 +128,7 @@ export function evaluarBacktest(entrenamiento: DocumentoHistorico[], prueba: Doc
   return {
     corte, documentosEntrenamiento: entrenamiento.length, documentosPrueba: prueba.length, documentosSinLineasEvaluables: sinEvaluables, lineasEvaluadas,
     peoresTerceros: [...porTercero.entries()].filter(([, v]) => v.errores > 0).sort((a, b) => b[1].errores - a[1].errores).slice(0, 15).map(([nit, v]) => ({ nit, ...v })),
+    erroresFrecuentes: [...errores.values()].sort((a, b) => b.n - a.n).slice(0, 25),
     porRol, calibracion: cal.map((c) => ({ desde: c.desde, hasta: Math.min(c.hasta, 1), lineas: c.lineas, precision: pct(c.aciertos, c.lineas) })), automatizable,
   };
 }
