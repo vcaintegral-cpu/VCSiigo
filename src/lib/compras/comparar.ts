@@ -48,3 +48,26 @@ export function compararConSiigo(lineas: LineaPropuesta[], retefuenteId: string 
     siigoPorCuenta: Object.fromEntries(real), propuestaPorCuenta: Object.fromEntries(propuesta),
   };
 }
+
+export type DocParaCurva = {
+  excepciones: { motivo: string }[];
+  lineas: { cuentaSugerida: string | null; confianzaSugerida: number | null; evidenciaSugerida: number | null }[];
+  resultado: "coincide" | "difiere" | "no_comparable" | null;
+};
+
+/**
+ * Con las compras que YA estaban en Siigo: ¿cuántas habrían pasado sin revisión según el umbral de confianza que se exija,
+ * y de esas cuántas habrían quedado bien y cuántas mal? Una compra pasa a un umbral si su ÚNICA causa de excepción era la
+ * confianza de la cuenta (cualquier otra excepción la detiene siempre) y todas sus líneas tienen cuenta sugerida con
+ * confianza ≥ umbral y evidencia ≥ mínima.
+ */
+export function curvaUmbrales(docs: DocParaCurva[], umbrales = [0.5, 0.7, 0.8, 0.9], minEvidencia = 5) {
+  const comparables = docs.filter((d) => d.resultado === "coincide" || d.resultado === "difiere");
+  return umbrales.map((t) => {
+    const pasan = comparables.filter((d) =>
+      d.excepciones.every((e) => e.motivo === "baja_confianza") && d.lineas.length > 0 &&
+      d.lineas.every((l) => l.cuentaSugerida && (l.confianzaSugerida ?? 0) >= t && (l.evidenciaSugerida ?? 0) >= minEvidencia));
+    const buenas = pasan.filter((d) => d.resultado === "coincide").length;
+    return { umbral: t, comparables: comparables.length, pasan: pasan.length, correctas: buenas, equivocadas: pasan.length - buenas };
+  });
+}
