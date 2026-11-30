@@ -3,6 +3,8 @@ import { SIIGO_ENDPOINTS, type SiigoClient } from "../siigo";
 import { agregarReglas } from "./aggregate";
 import { lineasDeDocumento, nitDelDocumento } from "./extract";
 import { aprenderUmbral, observacionRetefuente, type ObsRetefuente } from "./retefuente";
+import { cargarContextoRetencion } from "../retencion/cargar";
+import { aprenderCondicion, type ObsCondicion } from "../retencion/decidir";
 import type { LineaContable, ReglaCalculada, TipoDocumento } from "./types";
 
 type Obj = Record<string, any>;
@@ -100,6 +102,7 @@ export async function reconstruirReglas(db: SupabaseClient, orgId: string) {
   let docs = 0;
   let sinCuenta = 0;
   const obsRete = new Map<string, ObsRetefuente[]>(); // compras: base y retefuente aplicada, por proveedor
+  const obsCond = new Map<string, ObsCondicion[]>();   // lo mismo con la fecha, para aprender la condición del proveedor
   for (const { recurso } of RECURSOS_HISTORICOS) {
     let desde = 0;
     for (;;) {
@@ -116,7 +119,10 @@ export async function reconstruirReglas(db: SupabaseClient, orgId: string) {
         lineas.push(...ls);
         if (recurso === "compra") {
           const o = observacionRetefuente(r.crudo as Obj), nit = nitDelDocumento(r.crudo as Obj);
-          if (o && nit) (obsRete.get(nit) ?? obsRete.set(nit, []).get(nit)!).push(o);
+          if (o && nit) {
+            (obsRete.get(nit) ?? obsRete.set(nit, []).get(nit)!).push(o);
+            (obsCond.get(nit) ?? obsCond.set(nit, []).get(nit)!).push({ base: o.base, retId: o.retId, fecha: String((r.crudo as Obj).date ?? "").slice(0, 10) });
+          }
         }
       }
       if (data.length < 1000) break;
@@ -136,7 +142,24 @@ export async function reconstruirReglas(db: SupabaseClient, orgId: string) {
     })));
     if (error) throw new Error(error.message);
   }
-  return { documentos: docs, lineas: lineas.length, lineasSinCuenta: sinCuenta, reglas: guardadas, umbralesRetefuente: umbrales.length };
+
+  // Condición del proveedor (¿se le puede retener?): aprendida del historial con la tabla de bases; lo confirmado a mano no se toca.
+  let condiciones = 0;
+  const ctx = await cargarContextoRetencion(db, orgId);
+  if (ctx.tablas.length) {
+    const { data: manuales } = await db.from("condicion_retencion").select("tercero_nit").eq("org_id", orgId).eq("fuente", "manual").limit(20000);
+    const man = new Set((manuales ?? []).map((m) => String(m.tercero_nit)));
+    const filas = [...obsCond.entries()].filter(([nit, obs]) => obs.length >= 3 && !man.has(nit)).map(([nit, obs]) => {
+      const c = aprenderCondicion(obs, ctx);
+      return { org_id: orgId, tercero_nit: nit, estado: c.estado, motivo: c.motivo ?? null, concepto_id: c.conceptoId ?? null, impuesto_id: c.impuestoId ?? null, tarifa: c.tarifa ?? null, fuente: "historial", evidencia: c.evidencia ?? {}, actualizado_en: new Date().toISOString() };
+    });
+    for (const lote of chunk(filas, 500)) {
+      const { error } = await db.from("condicion_retencion").upsert(lote, { onConflict: "org_id,tercero_nit" });
+      if (error) throw new Error(error.message);
+    }
+    condiciones = filas.length;
+  }
+  return { documentos: docs, lineas: lineas.length, lineasSinCuenta: sinCuenta, reglas: guardadas, umbralesRetefuente: umbrales.length, condicionesRetencion: condiciones };
 }
 
 /** Guarda reglas respetando las bloqueadas (fijadas por el contador). */

@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { RetencionPanel } from "./retencion";
 
 type Org = { id: string; nombre: string; nit?: string; rol: string };
 type Metricas = {
@@ -131,6 +132,8 @@ export function PanelSiigo({ org }: { org: Org }) {
           </div>
         </div>
       )}
+
+      {puede && <RetencionPanel orgId={org.id} puede={org.rol !== "auxiliar"} />}
 
       {msg && <p className="rounded bg-gray-100 p-2 text-sm">{msg}</p>}
 

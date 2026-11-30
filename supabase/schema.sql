@@ -571,3 +571,50 @@ create table if not exists retefuente_umbrales (
 alter table retefuente_umbrales enable row level security;
 drop policy if exists retefuente_umbrales_select on retefuente_umbrales;
 create policy retefuente_umbrales_select on retefuente_umbrales for select using (es_miembro(org_id));
+
+-- ---------------------------------------------------------------------
+-- Retención en la fuente: tablas de bases mínimas, mapeo impuesto→concepto y condición del proveedor
+-- ---------------------------------------------------------------------
+create table if not exists retencion_tablas (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references organizaciones(id) on delete cascade,
+  year int not null,
+  valid_from date not null,
+  valid_to date,
+  uvt numeric(12,2) not null,
+  source text,
+  concepts jsonb not null,
+  creada_en timestamptz not null default now(),
+  unique (org_id, valid_from)
+);
+create table if not exists retencion_mapeo (
+  org_id uuid not null references organizaciones(id) on delete cascade,
+  impuesto_id text not null,
+  nombre text,
+  tarifa numeric(9,4),
+  concepto_id text,
+  primary key (org_id, impuesto_id)
+);
+create table if not exists condicion_retencion (
+  org_id uuid not null references organizaciones(id) on delete cascade,
+  tercero_nit text not null,
+  estado text not null check (estado in ('retenible','no_retenible','desconocido')),
+  motivo text,
+  concepto_id text,
+  impuesto_id text,
+  tarifa numeric(9,4),
+  fuente text not null check (fuente in ('manual','historial')),
+  evidencia jsonb not null default '{}',
+  confirmado_por uuid,
+  actualizado_en timestamptz not null default now(),
+  primary key (org_id, tercero_nit)
+);
+alter table retencion_tablas enable row level security;
+alter table retencion_mapeo enable row level security;
+alter table condicion_retencion enable row level security;
+drop policy if exists retencion_tablas_select on retencion_tablas;
+create policy retencion_tablas_select on retencion_tablas for select using (es_miembro(org_id));
+drop policy if exists retencion_mapeo_select on retencion_mapeo;
+create policy retencion_mapeo_select on retencion_mapeo for select using (es_miembro(org_id));
+drop policy if exists condicion_retencion_select on condicion_retencion;
+create policy condicion_retencion_select on condicion_retencion for select using (es_miembro(org_id));
