@@ -95,6 +95,7 @@ export function lineasDeAuxiliarCsv(csv: string, tipoForzado?: TipoDocumento) {
       tarifa: null,
       impuestoId: null,
       cuentaBase: "",
+      productoCodigo: "",
       centroCosto: col.centro ? String(r[col.centro] || "") || null : null,
     };
     (porDoc.get(key) ?? porDoc.set(key, []).get(key)!).push(l);

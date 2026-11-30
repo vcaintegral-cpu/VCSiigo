@@ -92,3 +92,22 @@ describe("el historial propio del tercero manda sobre la regla global", () => {
     expect(r.erroresFrecuentes[0]).toMatchObject({ rol: "iva", cuentaBase4: "5195", predicho: "41617", real: "41566", n: 2 });
   });
 });
+
+describe("impuesto por producto (líneas Product sin cuenta contable)", () => {
+  const prod = (nit: string, codigo: string, ivaId: number, f: string) => ({
+    tipo: "compra" as const, fecha: f,
+    crudo: { date: f, supplier: { identification: nit }, items: [{ type: "Product", code: codigo, description: "x", total: 100,
+      taxes: [{ id: ivaId, name: "IVA", type: "IVA", percentage: 19, value: 19 }] }] },
+  });
+  it("un proveedor que mezcla IVA compras y IVA Servicios se resuelve por el código del producto", () => {
+    const meses = ["01", "02", "03", "04", "05", "06"];
+    const train = meses.flatMap((m) => [prod("901", "MOB001", 8977, `2026-${m}-05`), prod("901", "MOB002", 41566, `2026-${m}-06`)]);
+    const r = evaluarBacktest(train, [prod("901", "MOB001", 8977, "2026-09-01"), prod("901", "MOB002", 41566, "2026-09-02"), prod("901", "MOB001", 8977, "2026-09-03")], "2026-09-01");
+    expect(r.porRol.iva).toMatchObject({ lineas: 3, cubiertas: 3, aciertos: 3 });
+  });
+  it("el mismo producto comprado a un proveedor nuevo hereda su impuesto", () => {
+    const train = ["01", "02", "03", "04"].map((m, i) => prod(`80${i}`, "SERV01", 41566, `2026-${m}-05`));
+    const r = evaluarBacktest(train, [prod("999", "SERV01", 41566, "2026-09-01")], "2026-09-01");
+    expect(r.porRol.iva).toMatchObject({ aciertos: 1 });
+  });
+});
