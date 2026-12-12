@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 type Datos = {
   tablas: { year: number; valid_from: string; valid_to: string | null; uvt: number; conceptos: number; source?: string }[];
   conceptos: { id: string; concepto: string; base_uvt: number }[];
-  mapeo: { impuesto_id: string; nombre: string; tarifa: number | null; concepto_id: string | null; baseMinima: number | null }[];
+  mapeo: { impuesto_id: string; nombre: string; tarifa: number | null; concepto_id: string | null; baseMinima: number | null; candidatos?: { id: string; concepto: string; base_uvt: number }[] }[];
   resumen: { retenible: number; no_retenible: number; desconocido: number; manuales: number };
   condiciones: { nit: string; nombre: string | null; estado: string; motivo: string | null; fuente: string; impuestoId: string | null; evidencia?: { aplicadasSobreBase?: number; omitidasSobreBase?: number; documentos?: number; nota?: string }; responsabilidades: string[]; pista: string | null }[];
 };
@@ -79,7 +79,14 @@ export function RetencionPanel({ orgId, puede }: { orgId: string; puede: boolean
                   <td>
                     <select disabled={!puede} className="max-w-xs rounded border p-1" value={m.concepto_id ?? ""} onChange={(e) => llamar("/api/retencion/mapeo", "PUT", { orgId, impuestoId: m.impuesto_id, conceptoId: e.target.value }, "Concepto asociado")}>
                       <option value="">(sin concepto: lo decide una persona)</option>
-                      {d.conceptos.map((c) => <option key={c.id} value={c.id}>{c.concepto.slice(0, 70)} · {c.base_uvt} UVT</option>)}
+                      {m.candidatos && m.candidatos.length > 0 && (
+                        <optgroup label={`Conceptos con tarifa ${m.tarifa}%`}>
+                          {m.candidatos.map((c) => <option key={`c-${c.id}`} value={c.id}>{c.concepto.slice(0, 70)} · {c.base_uvt} UVT</option>)}
+                        </optgroup>
+                      )}
+                      <optgroup label="Todos los conceptos">
+                        {d.conceptos.map((c) => <option key={c.id} value={c.id}>{c.concepto.slice(0, 70)} · {c.base_uvt} UVT</option>)}
+                      </optgroup>
                     </select>
                   </td>
                   <td>{m.baseMinima == null ? "—" : m.baseMinima.toLocaleString("es-CO")}</td>

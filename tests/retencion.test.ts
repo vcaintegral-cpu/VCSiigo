@@ -139,3 +139,24 @@ describe("la propuesta respeta la condición del proveedor", () => {
     expect(run(600_000, c, [], "2026-06-05").payload!.items[0].taxes).toEqual([{ id: 8977 }]); // base de 27 UVT
   });
 });
+
+import { candidatosPorTarifa } from "../src/lib/retencion/cargar";
+describe("candidatos de concepto según el porcentaje del impuesto de Siigo", () => {
+  const ids = (t: number) => candidatosPorTarifa(tablas, t).map((c) => c.id);
+  it("1 %: transporte de carga, pasajeros aéreo/marítimo y servicios temporales (todos 2 UVT)", () => {
+    expect(ids(1)).toEqual(expect.arrayContaining(["transporte_carga", "transporte_pasajeros_aereo_maritimo", "servicios_temporales_aiu"]));
+  });
+  it("2 %: vigilancia y aseo (2 UVT), salud IPS (2 UVT) y construcción (10 UVT)", () => {
+    const c = candidatosPorTarifa(tablas, 2);
+    expect(c.map((x) => x.id)).toEqual(expect.arrayContaining(["vigilancia_aseo_aiu", "salud_ips", "construccion_urbanizacion"]));
+    expect(c.find((x) => x.id === "construccion_urbanizacion")!.base_uvt).toBe(10);
+  });
+  it("3,5 %: hoteles/restaurantes (2 UVT), pasajeros terrestre (10 UVT), software (0 UVT)…", () => {
+    expect(ids(3.5)).toEqual(expect.arrayContaining(["hoteles_restaurantes_declarantes", "transporte_pasajeros_terrestre_declarantes", "licenciamiento_software"]));
+  });
+  it("sin tarifa o sin tablas → vacío; usa la tabla general, no la excepción de mayo-junio", () => {
+    expect(candidatosPorTarifa(tablas, null)).toEqual([]);
+    expect(candidatosPorTarifa([], 4)).toEqual([]);
+    expect(candidatosPorTarifa(tablas, 4).map((c) => c.concepto).join()).not.toMatch(/suspensión/i);
+  });
+});
