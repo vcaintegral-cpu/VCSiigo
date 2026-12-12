@@ -34,9 +34,11 @@ export async function GET(req: Request) {
     mapeo: (mapeo ?? []).map((m) => ({ ...m, baseMinima: m.concepto_id ? baseMinima(tablas, m.concepto_id, hoy)?.valor ?? null : null, candidatos: candidatosPorTarifa(tablas, m.tarifa == null ? null : Number(m.tarifa)) })),
     resumen,
     condiciones: lista.map((c) => {
+      const nombreImp = new Map((mapeo ?? []).map((m) => [String(m.impuesto_id), String(m.nombre ?? m.impuesto_id)]));
+      const alternativas = ((c.evidencia?.alternativas as any[]) ?? []).map((a) => `${nombreImp.get(String(a.impuestoId)) ?? a.impuestoId} (${a.usos})`);
       const t: any = info.get(String(c.tercero_nit));
       const resp: string[] = ((t?.responsabilidades as any[]) ?? []).map((r) => String(r?.code ?? ""));
-      return { nit: c.tercero_nit, nombre: t?.nombre ?? null, estado: c.estado, motivo: c.motivo, fuente: c.fuente, impuestoId: c.impuesto_id, conceptoId: c.concepto_id, evidencia: c.evidencia, responsabilidades: resp, pista: resp.map((x) => SUGERENCIA_POR_RESPONSABILIDAD[x]).filter(Boolean)[0] ?? null };
+      return { nit: c.tercero_nit, nombre: t?.nombre ?? null, estado: c.estado, motivo: c.motivo, fuente: c.fuente, impuestoId: c.impuesto_id, conceptoId: c.concepto_id, evidencia: c.evidencia, alternativas, responsabilidades: resp, pista: resp.map((x) => SUGERENCIA_POR_RESPONSABILIDAD[x]).filter(Boolean)[0] ?? null };
     }),
   });
 }

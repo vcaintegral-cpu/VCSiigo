@@ -153,7 +153,7 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
     // Manda la CONDICIÓN del proveedor y la base mínima de la tabla vigente en la fecha de la factura.
     const dec = decidirRetencion({ condicion: cond, mapeo: e.mapeoRetencion ?? new Map(), tablas: e.tablasBases, base: sumaBase, fecha: f.fecha, umbralAprendido: u });
     if (dec.accion === "aplicar") { retId = dec.impuestoId; retTarifa = dec.tarifa; }
-    else if (dec.accion === "excepcion") ex.push({ motivo: dec.motivo, mensaje: dec.mensaje + pista, opciones: dec.opcion ? [{ valor: dec.opcion.impuestoId, confianza: 0.5, evidencia: 0 }] : undefined });
+    else if (dec.accion === "excepcion") ex.push({ motivo: dec.motivo, mensaje: dec.mensaje + pista, opciones: dec.opciones ? dec.opciones.map((o) => ({ valor: o.impuestoId, confianza: 0.5, evidencia: 0 })) : dec.opcion ? [{ valor: dec.opcion.impuestoId, confianza: 0.5, evidencia: 0 }] : undefined });
   } else if (u) {
     if (!u.consistente) ex.push({ motivo: "retefuente_inconsistente", mensaje: `El historial de retefuente de este proveedor se contradice (${u.motivo})`, opciones: [{ valor: u.impuestoId, confianza: 0, evidencia: u.aplicadas }] });
     else if (sumaBase >= u.umbral) {

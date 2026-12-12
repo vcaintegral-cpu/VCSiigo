@@ -1,5 +1,5 @@
 import type { UmbralRetefuente } from "../learning/retefuente";
-import type { Condicion, ConceptoBase, MapeoRetencion, MotivoSinRetencion, TablaBases } from "./tipos";
+import type { AlternativaRetencion, Condicion, ConceptoBase, MapeoRetencion, MotivoSinRetencion, TablaBases } from "./tipos";
 
 /** Base mínima en pesos de un concepto en una fecha: UVT × base_uvt redondeado al múltiplo de 1.000 más cercano (art. 868 E.T.). */
 export function baseMinima(tablas: TablaBases[], conceptoId: string, fecha: string): { valor: number; origen: string } | null {
@@ -15,7 +15,7 @@ export function baseMinima(tablas: TablaBases[], conceptoId: string, fecha: stri
 export type Decision =
   | { accion: "aplicar"; impuestoId: string; tarifa: number; porque: string }
   | { accion: "omitir"; porque: string }
-  | { accion: "excepcion"; motivo: string; mensaje: string; opcion?: { impuestoId: string; tarifa: number | null } };
+  | { accion: "excepcion"; motivo: string; mensaje: string; opcion?: { impuestoId: string; tarifa: number | null }; opciones?: { impuestoId: string; tarifa: number | null }[] };
 
 /**
  * ¿Se retiene a este proveedor en esta compra? Manda la CONDICIÓN del proveedor (confirmada o aprendida):
@@ -29,6 +29,14 @@ export function decidirRetencion(p: { condicion: Condicion | null | undefined; m
 
   if (c?.estado === "retenible") {
     if (!c.impuestoId) return { accion: "excepcion", motivo: "condicion_sin_impuesto", mensaje: "El proveedor es retenible pero no tiene el impuesto de retefuente definido" };
+    // Proveedor al que se le retiene con VARIOS conceptos (p. ej. compras y servicios): lo decide cada factura. Bajo la base más
+    // pequeña de esos conceptos nunca se retiene; por encima hace falta saber de qué concepto es la factura.
+    const alts = c.evidencia?.alternativas ?? [];
+    if (alts.length > 1) {
+      const bases = alts.map((a) => (a.conceptoId ? baseMinima(p.tablas, a.conceptoId, p.fecha)?.valor ?? null : null));
+      if (bases.every((x): x is number => x != null) && p.base < Math.min(...bases)) return { accion: "omitir", porque: `Base ${p.base} < mínima de todos los conceptos con los que se le retiene (${Math.min(...bases)})` };
+      return { accion: "excepcion", motivo: "retefuente_concepto_ambiguo", mensaje: `A este proveedor se le retiene con varios conceptos (${alts.map((a) => `impuesto ${a.impuestoId}${a.tarifa != null ? ` ${a.tarifa} %` : ""}`).join(" / ")}): indique cuál corresponde a esta factura`, opciones: alts.map((a) => ({ impuestoId: a.impuestoId, tarifa: a.tarifa })) };
+    }
     const m = p.mapeo.get(c.impuestoId);
     const tarifa = c.tarifa ?? m?.tarifa ?? null;
     const concepto = c.conceptoId ?? m?.conceptoId ?? null;
@@ -61,32 +69,48 @@ export function aprenderCondicion(obs: ObsCondicion[], ctx: { mapeo: MapeoRetenc
   if (retenidas.length >= 3) {
     const conteo = new Map<string, number>();
     for (const o of retenidas) conteo.set(o.retId!, (conteo.get(o.retId!) ?? 0) + 1);
-    const [idTop] = [...conteo.entries()].sort((a, b) => b[1] - a[1])[0]!;
+    const orden = [...conteo.entries()].sort((a, b) => b[1] - a[1]);
+    const idTop = orden[0]![0];
     const m = ctx.mapeo.get(idTop);
     const concepto = m?.conceptoId ?? null;
-    if (obs.some((o) => o.retId === "mixto") || retenidas.length - (conteo.get(idTop) ?? 0) > retenidas.length * 0.15)
+    if (obs.some((o) => o.retId === "mixto"))
       return { estado: "desconocido", fuente: "historial", impuestoId: idTop, conceptoId: concepto, tarifa: m?.tarifa ?? null, evidencia: { documentos: obs.length, nota: "Usa varios impuestos de retefuente distintos" } };
-    // Solo cuenta lo que se puede juzgar: una compra de una fecha SIN base mínima conocida para este concepto no es ni retención
-    // debida ni omisión (antes se suponía "toda compra alcanza la base" y se inflaban las omisiones de 2024–2025).
-    let aplicadas = 0, omitidas = 0, bajo = 0, sinTabla = 0;
+    // Impuestos con los que se le ha retenido (≥ 2 usos y ≥ 10 % de las retenciones): cada factura puede ser de un concepto distinto.
+    const alternativas: AlternativaRetencion[] = orden.filter(([, n], i) => i === 0 || (n >= 2 && n / retenidas.length >= 0.1)).map(([id, n]) => {
+      const mm = ctx.mapeo.get(id);
+      return { impuestoId: id, conceptoId: mm?.conceptoId ?? null, tarifa: mm?.tarifa ?? null, usos: n };
+    });
+    const sinConcepto = alternativas.filter((a) => !a.conceptoId);
+    if (sinConcepto.length)
+      return { estado: "desconocido", fuente: "historial", impuestoId: idTop, conceptoId: concepto, tarifa: m?.tarifa ?? null, evidencia: { documentos: obs.length, alternativas, nota: "El impuesto no está asociado a un concepto de la tabla" } };
+
+    // Se juzga cada factura contra la base del concepto del impuesto con que se retuvo. Una compra SIN retención solo es omisión cierta si
+    // alcanzaba la base MÁS ALTA de los conceptos usados (si alcanzaba la menor pero no la mayor podía ser de otro concepto: ambigua).
+    // Compras de fechas sin base conocida no son ni retención debida ni omisión.
+    const baseDe = (id: string, fecha: string) => { const cid = ctx.mapeo.get(id)?.conceptoId; return cid ? baseMinima(ctx.tablas, cid, fecha)?.valor ?? null : null; };
+    let aplicadas = 0, omitidas = 0, bajo = 0, sinTabla = 0, ambiguas = 0;
     const sobreBase: { fecha: string; retenida: boolean }[] = [];
     for (const o of [...obs].sort((a, b) => (a.fecha < b.fecha ? -1 : 1))) {
-      const bm = concepto ? baseMinima(ctx.tablas, concepto, o.fecha) : null;
-      if (concepto && !bm) { sinTabla++; continue; }
-      const sobre = bm ? o.base >= bm.valor : o.base > 0;
-      if (o.retId && sobre) { sobreBase.push({ fecha: o.fecha, retenida: true }); if (o.retId === idTop) aplicadas++; }
-      else if (!o.retId && sobre) { sobreBase.push({ fecha: o.fecha, retenida: false }); omitidas++; }
-      else if (o.retId === idTop && !sobre) bajo++;
+      if (o.retId) {
+        const bm = baseDe(o.retId, o.fecha);
+        if (bm == null) { sinTabla++; continue; }
+        if (o.base >= bm) { aplicadas++; sobreBase.push({ fecha: o.fecha, retenida: true }); } else bajo++;
+      } else {
+        const bases = alternativas.map((a) => baseDe(a.impuestoId, o.fecha));
+        if (bases.some((x) => x == null)) { sinTabla++; continue; }
+        const mx = Math.max(...(bases as number[])), mn = Math.min(...(bases as number[]));
+        if (o.base >= mx) { omitidas++; sobreBase.push({ fecha: o.fecha, retenida: false }); }
+        else if (o.base >= mn) ambiguas++;
+      }
     }
     // Manda el comportamiento reciente: una omisión antigua aislada no basta para dudar si las últimas compras sobre la base se retuvieron.
     const recientesOmitidas = sobreBase.slice(-5).filter((x) => !x.retenida).length;
     const tolerable = omitidas === 0 || (omitidas / (aplicadas + omitidas) <= 0.05 && recientesOmitidas === 0);
-    const retenible = tolerable && aplicadas >= 3 && !!concepto;
+    const retenible = tolerable && aplicadas >= 3;
     return { estado: retenible ? "retenible" : "desconocido", motivo: null, impuestoId: idTop, conceptoId: concepto, tarifa: m?.tarifa ?? null, fuente: "historial",
-      evidencia: { aplicadasSobreBase: aplicadas, omitidasSobreBase: omitidas, retenidasBajoBase: bajo, sinBaseConocida: sinTabla, documentos: obs.length,
-        nota: !concepto ? "El impuesto no está asociado a un concepto de la tabla"
-          : omitidas ? (retenible ? `Retenible; ${omitidas} omisión antigua tolerada (las últimas compras sobre la base se retuvieron)` : "Hubo compras sobre la base sin retención")
-          : undefined } };
+      evidencia: { aplicadasSobreBase: aplicadas, omitidasSobreBase: omitidas, retenidasBajoBase: bajo, sinBaseConocida: sinTabla, ambiguas, documentos: obs.length,
+        alternativas: alternativas.length > 1 ? alternativas : undefined,
+        nota: omitidas ? (retenible ? `Retenible; ${omitidas} omisión antigua tolerada (las últimas compras sobre la base se retuvieron)` : "Hubo compras sobre la base sin retención") : undefined } };
   }
   // nunca (o casi nunca) retenido
   const piso = (f: string) => baseMinima(ctx.tablas, "compras_generales_declarantes", f)?.valor ?? 0;
