@@ -191,3 +191,35 @@ describe("aprenderCondicion: historial sin tabla vigente y tolerancia", () => {
     expect(aprenderCondicion(obs, { mapeo, tablas: [t2026] }).estado).toBe("desconocido");
   });
 });
+
+describe("proveedor con varios conceptos (compras y servicios)", () => {
+  const mapeo = new Map([["8983", { conceptoId: "compras_generales_declarantes", tarifa: 2.5 }], ["8982", { conceptoId: "servicios_generales_declarantes", tarifa: 4 }]]);
+  const t = { year: 2026, valid_from: "2026-01-01", valid_to: "2026-12-31", uvt: 52374, concepts: [
+    { id: "compras_generales_declarantes", concepto: "Compras", base_uvt: 10, tarifa_declarante: 2.5, tarifa_no_declarante: 3.5 },
+    { id: "servicios_generales_declarantes", concepto: "Servicios", base_uvt: 2, tarifa_declarante: 4, tarifa_no_declarante: 6 }] } as any;
+  const r = (fecha: string, base: number, retId: string | null) => ({ fecha, base, retId });
+  const obs = [r("2026-08-01", 800_000, "8983"), r("2026-08-02", 900_000, "8983"), r("2026-08-03", 700_000, "8983"), r("2026-08-04", 150_000, "8982"), r("2026-08-05", 200_000, "8982"),
+    r("2026-08-06", 300_000, null) /* entre 105.000 y 524.000 sin retención: podía ser compra → ambigua, no omisión */];
+
+  it("aprende las dos alternativas y no cuenta como omisión la compra ambigua", () => {
+    const c = aprenderCondicion(obs, { mapeo, tablas: [t] });
+    expect(c.estado).toBe("retenible");
+    expect(c.evidencia?.alternativas?.map((a) => a.impuestoId)).toEqual(["8983", "8982"]);
+    expect(c.evidencia?.omitidasSobreBase).toBe(0);
+    expect(c.evidencia?.ambiguas).toBe(1);
+  });
+
+  it("una compra sin retención sobre la base más alta sí es omisión cierta", () => {
+    const c = aprenderCondicion([...obs, r("2026-08-07", 2_000_000, null)], { mapeo, tablas: [t] });
+    expect(c.evidencia?.omitidasSobreBase).toBe(1);
+  });
+
+  it("al decidir: bajo la base menor se omite; por encima se pide el concepto de la factura con ambas opciones", () => {
+    const cond = aprenderCondicion(obs, { mapeo, tablas: [t] });
+    const bajo = decidirRetencion({ condicion: cond, mapeo, tablas: [t], base: 50_000, fecha: "2026-09-01" });
+    expect(bajo.accion).toBe("omitir");
+    const alto = decidirRetencion({ condicion: cond, mapeo, tablas: [t], base: 300_000, fecha: "2026-09-01" });
+    expect(alto.accion).toBe("excepcion");
+    if (alto.accion === "excepcion") { expect(alto.motivo).toBe("retefuente_concepto_ambiguo"); expect(alto.opciones?.map((o) => o.impuestoId)).toEqual(["8983", "8982"]); }
+  });
+});

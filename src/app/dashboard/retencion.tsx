@@ -6,7 +6,7 @@ type Datos = {
   conceptos: { id: string; concepto: string; base_uvt: number }[];
   mapeo: { impuesto_id: string; nombre: string; tarifa: number | null; concepto_id: string | null; baseMinima: number | null; candidatos?: { id: string; concepto: string; base_uvt: number }[] }[];
   resumen: { retenible: number; no_retenible: number; desconocido: number; manuales: number };
-  condiciones: { nit: string; nombre: string | null; estado: string; motivo: string | null; fuente: string; impuestoId: string | null; evidencia?: { aplicadasSobreBase?: number; omitidasSobreBase?: number; retenidasBajoBase?: number; documentos?: number; nota?: string }; responsabilidades: string[]; pista: string | null }[];
+  condiciones: { nit: string; nombre: string | null; estado: string; motivo: string | null; fuente: string; impuestoId: string | null; evidencia?: { aplicadasSobreBase?: number; omitidasSobreBase?: number; retenidasBajoBase?: number; documentos?: number; nota?: string }; responsabilidades: string[]; pista: string | null; alternativas?: string[] }[];
 };
 
 const MOTIVOS: Record<string, string> = { autorretenedor: "Autorretenedor", regimen_especial: "Régimen especial (ESAL)", no_sujeto: "No sujeto / Régimen simple", gran_contribuyente: "Gran contribuyente", no_declarante: "No declarante", otro: "Otra condición" };
@@ -113,7 +113,7 @@ export function RetencionPanel({ orgId, puede }: { orgId: string; puede: boolean
                 <tr key={c.nit} className="border-t align-top">
                   <td>{c.nombre ?? ""} <span className="text-gray-400">{c.nit}</span></td>
                   <td>{c.estado}{c.motivo ? ` (${MOTIVOS[c.motivo] ?? c.motivo})` : ""} <span className="text-gray-400">· {c.fuente}</span></td>
-                  <td>{c.evidencia?.aplicadasSobreBase != null ? `${c.evidencia.aplicadasSobreBase} con retención` : ""}{c.evidencia?.omitidasSobreBase ? ` · ${c.evidencia.omitidasSobreBase} sobre la base sin retención` : ""}{c.evidencia?.retenidasBajoBase ? ` · ${c.evidencia.retenidasBajoBase} retenidas bajo la base (¿acumula el mes?)` : ""}{c.evidencia?.nota ? ` · ${c.evidencia.nota}` : ""}</td>
+                  <td>{c.evidencia?.aplicadasSobreBase != null ? `${c.evidencia.aplicadasSobreBase} con retención` : ""}{c.evidencia?.omitidasSobreBase ? ` · ${c.evidencia.omitidasSobreBase} sobre la base sin retención` : ""}{c.evidencia?.retenidasBajoBase ? ` · ${c.evidencia.retenidasBajoBase} retenidas bajo la base (¿acumula el mes?)` : ""}{c.evidencia?.nota ? ` · ${c.evidencia.nota}` : ""}{c.alternativas?.length ? <div className="text-gray-600">Se le retiene con: {c.alternativas.join(" · ")}. Cada factura decide el concepto.</div> : null}</td>
                   <td>{c.pista ? MOTIVOS[c.pista] : c.responsabilidades.join(", ")}{c.pista && (c.evidencia?.aplicadasSobreBase ?? 0) >= 3 && <div className="text-amber-700">⚠ Siigo lo marca así y aun así se le retuvo {c.evidencia?.aplicadasSobreBase} veces: verifique el RUT.</div>}</td>
                   <td className="space-x-1">
                     {puede && c.impuestoId && <button className="rounded border px-1" onClick={() => llamar("/api/retencion/condicion", "PUT", { orgId, nit: c.nit, estado: "retenible", impuestoId: c.impuestoId }, "Marcado como retenible")}>Retenible</button>}

@@ -32,6 +32,9 @@ export const MOTIVO_LABEL: Record<MotivoSinRetencion, string> = {
   historial: "Sin retención en su historial",
 };
 
+/** Un impuesto de retefuente con el que se le ha retenido al proveedor (p. ej. compras 2,5 % y servicios 4 %): cada factura puede ser de un concepto distinto. */
+export type AlternativaRetencion = { impuestoId: string; conceptoId: string | null; tarifa: number | null; usos: number };
+
 export type Condicion = {
   estado: EstadoCondicion;
   motivo?: MotivoSinRetencion | null;
@@ -39,7 +42,7 @@ export type Condicion = {
   impuestoId?: string | null;
   tarifa?: number | null;
   fuente: "manual" | "historial";
-  evidencia?: { aplicadasSobreBase?: number; omitidasSobreBase?: number; retenidasBajoBase?: number; sinBaseConocida?: number; documentos?: number; nota?: string };
+  evidencia?: { aplicadasSobreBase?: number; omitidasSobreBase?: number; retenidasBajoBase?: number; sinBaseConocida?: number; ambiguas?: number; alternativas?: AlternativaRetencion[]; documentos?: number; nota?: string };
 };
 
 /** Impuesto de retefuente de Siigo → concepto de la tabla de bases. */
