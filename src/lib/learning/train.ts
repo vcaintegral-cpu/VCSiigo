@@ -3,7 +3,7 @@ import { SIIGO_ENDPOINTS, type SiigoClient } from "../siigo";
 import { agregarReglas } from "./aggregate";
 import { lineasDeDocumento, nitDelDocumento } from "./extract";
 import { aprenderUmbral, observacionRetefuente, type ObsRetefuente } from "./retefuente";
-import { cargarContextoRetencion } from "../retencion/cargar";
+import { cargarContextoRetencion, sembrarTablasHistoricas } from "../retencion/cargar";
 import { aprenderCondicion, type ObsCondicion } from "../retencion/decidir";
 import type { LineaContable, ReglaCalculada, TipoDocumento } from "./types";
 
@@ -145,12 +145,22 @@ export async function reconstruirReglas(db: SupabaseClient, orgId: string) {
 
   // Condición del proveedor (¿se le puede retener?): aprendida del historial con la tabla de bases; lo confirmado a mano no se toca.
   let condiciones = 0;
+  await sembrarTablasHistoricas(db, orgId); // bases 2024–2025 de compras/servicios: sin ellas las compras antiguas parecían "omitidas"
   const ctx = await cargarContextoRetencion(db, orgId);
   if (ctx.tablas.length) {
     const { data: manuales } = await db.from("condicion_retencion").select("tercero_nit").eq("org_id", orgId).eq("fuente", "manual").limit(20000);
     const man = new Set((manuales ?? []).map((m) => String(m.tercero_nit)));
-    const filas = [...obsCond.entries()].filter(([nit, obs]) => obs.length >= 3 && !man.has(nit)).map(([nit, obs]) => {
+    // Responsabilidades fiscales de Siigo: si dice autorretenedor (O-15) o SIMPLE (O-47) pero el historial lo muestra retenido, es una
+    // contradicción que solo el RUT resuelve: no se marca retenible sola.
+    const candidatos = [...obsCond.entries()].filter(([nit, obs]) => obs.length >= 3 && !man.has(nit));
+    const noRetiene = new Set<string>();
+    for (const lote of chunk(candidatos.map(([nit]) => nit), 100)) {
+      const { data: ts } = await db.from("siigo_terceros").select("nit,responsabilidades").eq("org_id", orgId).in("nit", lote).limit(1000);
+      for (const t of ts ?? []) if (((t.responsabilidades as any[]) ?? []).some((r) => ["O-15", "O-47"].includes(String(r?.code ?? "")))) noRetiene.add(String(t.nit));
+    }
+    const filas = candidatos.map(([nit, obs]) => {
       const c = aprenderCondicion(obs, ctx);
+      if (c.estado === "retenible" && noRetiene.has(nit)) { c.estado = "desconocido"; c.evidencia = { ...c.evidencia, nota: "Siigo lo marca autorretenedor o SIMPLE pero el historial lo muestra retenido: verifique el RUT" }; }
       return { org_id: orgId, tercero_nit: nit, estado: c.estado, motivo: c.motivo ?? null, concepto_id: c.conceptoId ?? null, impuesto_id: c.impuestoId ?? null, tarifa: c.tarifa ?? null, fuente: "historial", evidencia: c.evidencia ?? {}, actualizado_en: new Date().toISOString() };
     });
     for (const lote of chunk(filas, 500)) {

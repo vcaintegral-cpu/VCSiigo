@@ -66,17 +66,27 @@ export function aprenderCondicion(obs: ObsCondicion[], ctx: { mapeo: MapeoRetenc
     const concepto = m?.conceptoId ?? null;
     if (obs.some((o) => o.retId === "mixto") || retenidas.length - (conteo.get(idTop) ?? 0) > retenidas.length * 0.15)
       return { estado: "desconocido", fuente: "historial", impuestoId: idTop, conceptoId: concepto, tarifa: m?.tarifa ?? null, evidencia: { documentos: obs.length, nota: "Usa varios impuestos de retefuente distintos" } };
-    let aplicadas = 0, omitidas = 0, bajo = 0;
-    for (const o of obs) {
+    // Solo cuenta lo que se puede juzgar: una compra de una fecha SIN base mínima conocida para este concepto no es ni retención
+    // debida ni omisión (antes se suponía "toda compra alcanza la base" y se inflaban las omisiones de 2024–2025).
+    let aplicadas = 0, omitidas = 0, bajo = 0, sinTabla = 0;
+    const sobreBase: { fecha: string; retenida: boolean }[] = [];
+    for (const o of [...obs].sort((a, b) => (a.fecha < b.fecha ? -1 : 1))) {
       const bm = concepto ? baseMinima(ctx.tablas, concepto, o.fecha) : null;
+      if (concepto && !bm) { sinTabla++; continue; }
       const sobre = bm ? o.base >= bm.valor : o.base > 0;
-      if (o.retId === idTop && sobre) aplicadas++;
-      else if (!o.retId && sobre) omitidas++;
+      if (o.retId && sobre) { sobreBase.push({ fecha: o.fecha, retenida: true }); if (o.retId === idTop) aplicadas++; }
+      else if (!o.retId && sobre) { sobreBase.push({ fecha: o.fecha, retenida: false }); omitidas++; }
       else if (o.retId === idTop && !sobre) bajo++;
     }
-    const retenible = omitidas === 0 && aplicadas >= 3 && !!concepto;
+    // Manda el comportamiento reciente: una omisión antigua aislada no basta para dudar si las últimas compras sobre la base se retuvieron.
+    const recientesOmitidas = sobreBase.slice(-5).filter((x) => !x.retenida).length;
+    const tolerable = omitidas === 0 || (omitidas / (aplicadas + omitidas) <= 0.05 && recientesOmitidas === 0);
+    const retenible = tolerable && aplicadas >= 3 && !!concepto;
     return { estado: retenible ? "retenible" : "desconocido", motivo: null, impuestoId: idTop, conceptoId: concepto, tarifa: m?.tarifa ?? null, fuente: "historial",
-      evidencia: { aplicadasSobreBase: aplicadas, omitidasSobreBase: omitidas, retenidasBajoBase: bajo, documentos: obs.length, nota: !concepto ? "El impuesto no está asociado a un concepto de la tabla" : omitidas ? "Hubo compras sobre la base sin retención" : undefined } };
+      evidencia: { aplicadasSobreBase: aplicadas, omitidasSobreBase: omitidas, retenidasBajoBase: bajo, sinBaseConocida: sinTabla, documentos: obs.length,
+        nota: !concepto ? "El impuesto no está asociado a un concepto de la tabla"
+          : omitidas ? (retenible ? `Retenible; ${omitidas} omisión antigua tolerada (las últimas compras sobre la base se retuvieron)` : "Hubo compras sobre la base sin retención")
+          : undefined } };
   }
   // nunca (o casi nunca) retenido
   const piso = (f: string) => baseMinima(ctx.tablas, "compras_generales_declarantes", f)?.valor ?? 0;

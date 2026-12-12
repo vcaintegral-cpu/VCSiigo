@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { leerTodo } from "../compras/procesar";
 import { TABLA_2026, TABLA_2026_SUSPENSION_572 } from "./bases-2026";
+import { TABLAS_HISTORICAS } from "./bases-historicas";
 import type { Condicion, ConceptoBase, MapeoRetencion, TablaBases } from "./tipos";
 
 type Obj = Record<string, any>;
@@ -46,7 +47,15 @@ export async function cargarCondiciones(db: SupabaseClient, orgId: string, nits:
 }
 
 /** Carga inicial: tabla 2026 de la firma (con la excepción de mayo–junio) y el mapeo sugerido de los impuestos de retefuente de la empresa. Idempotente. */
+/** Tablas 2024–2025 (solo compras/servicios generales) para aprender del historial. Idempotente: no pisa lo que ya exista en esa fecha. */
+export async function sembrarTablasHistoricas(db: SupabaseClient, orgId: string) {
+  for (const t of TABLAS_HISTORICAS) {
+    await db.from("retencion_tablas").upsert({ org_id: orgId, year: t.year, valid_from: t.valid_from, valid_to: t.valid_to, uvt: t.uvt, source: t.source ?? null, concepts: t.concepts }, { onConflict: "org_id,valid_from", ignoreDuplicates: true });
+  }
+}
+
 export async function sembrarRetencion(db: SupabaseClient, orgId: string) {
+  await sembrarTablasHistoricas(db, orgId);
   for (const t of [TABLA_2026, TABLA_2026_SUSPENSION_572]) {
     await db.from("retencion_tablas").upsert({ org_id: orgId, year: t.year, valid_from: t.valid_from, valid_to: t.valid_to, uvt: t.uvt, source: t.source ?? null, concepts: t.concepts }, { onConflict: "org_id,valid_from", ignoreDuplicates: true });
   }
@@ -55,5 +64,5 @@ export async function sembrarRetencion(db: SupabaseClient, orgId: string) {
   const ya = new Set((existentes ?? []).map((x) => String(x.impuesto_id)));
   const nuevos = (imp ?? []).filter((x) => !ya.has(String(x.siigo_id))).map((x) => ({ org_id: orgId, impuesto_id: String(x.siigo_id), nombre: x.nombre, tarifa: x.porcentaje, concepto_id: sugerirConcepto(String(x.nombre ?? ""), x.porcentaje == null ? null : Number(x.porcentaje)) }));
   if (nuevos.length) await db.from("retencion_mapeo").insert(nuevos);
-  return { tablas: 2, impuestos: nuevos.length, sinConcepto: nuevos.filter((n) => !n.concepto_id).length };
+  return { tablas: 4, impuestos: nuevos.length, sinConcepto: nuevos.filter((n) => !n.concepto_id).length };
 }
