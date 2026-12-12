@@ -15,6 +15,13 @@ const MOTIVOS: Record<string, string> = { autorretenedor: "Autorretenedor", regi
 export function RetencionPanel({ orgId, puede }: { orgId: string; puede: boolean }) {
   const [d, setD] = useState<Datos | null>(null);
   const [msg, setMsg] = useState("");
+  const [auditoria, setAuditoria] = useState<{ desde: string; facturas: number; retencionTotal: number; filas: { factura: string; fecha: string; proveedor: string; nit: string; impuesto: string; base: number; baseMinima: number; retencion: number }[] } | null>(null);
+  const [desdeAud, setDesdeAud] = useState("2026-01-01");
+  async function auditar() {
+    const r = await fetch(`/api/retencion/auditoria?orgId=${orgId}&desde=${desdeAud}`);
+    const j = await r.json();
+    if (r.ok) setAuditoria(j); else setMsg(`No se pudo auditar: ${j.error}`);
+  }
   const [filtro, setFiltro] = useState<"criterio" | "sin_evidencia" | "todos">("criterio");
   const [imp, setImp] = useState({ year: String(new Date().getFullYear()), uvt: "", valid_from: "", valid_to: "" });
 
@@ -101,6 +108,24 @@ export function RetencionPanel({ orgId, puede }: { orgId: string; puede: boolean
                   <td>{m.baseMinima == null ? "—" : m.baseMinima.toLocaleString("es-CO")}</td>
                 </tr>
               ))}</tbody></table>
+          </details>
+
+          <details open><summary className="cursor-pointer font-medium">Auditoría: retenciones practicadas bajo la base</summary>
+            <p className="my-1 text-gray-600">Facturas de compra de Siigo con retefuente cuya base es menor que la base mínima de su concepto en esa fecha: la retención se practicó de más y hay que corregirla en Siigo.</p>
+            <div className="my-1 flex flex-wrap items-center gap-2">
+              Desde <input type="date" className="rounded border p-1" value={desdeAud} onChange={(e) => setDesdeAud(e.target.value)} />
+              <button className="rounded border px-2 py-1" onClick={auditar}>Auditar</button>
+              {auditoria && auditoria.facturas > 0 && <a className="rounded border px-2 py-1 underline" href={`/api/retencion/auditoria?orgId=${orgId}&desde=${desdeAud}&formato=xlsx`}>Descargar Excel</a>}
+            </div>
+            {auditoria && (
+              <div>
+                <p><b>{auditoria.facturas}</b> facturas · retención practicada de más (como máximo): <b>${auditoria.retencionTotal.toLocaleString("es-CO")}</b></p>
+                <table className="w-full text-left"><thead><tr className="text-gray-500"><th>Factura</th><th>Fecha</th><th>Proveedor</th><th>Impuesto</th><th>Base</th><th>Mínima</th><th>Retención</th></tr></thead><tbody>
+                  {auditoria.filas.map((f, i) => <tr key={i} className="border-t"><td>{f.factura}</td><td>{f.fecha}</td><td>{f.proveedor} <span className="text-gray-400">{f.nit}</span></td><td>{f.impuesto}</td><td>{f.base.toLocaleString("es-CO")}</td><td>{f.baseMinima.toLocaleString("es-CO")}</td><td>{f.retencion.toLocaleString("es-CO")}</td></tr>)}
+                </tbody></table>
+                {auditoria.facturas > auditoria.filas.length && <p className="text-gray-500">Se muestran las {auditoria.filas.length} más recientes; el Excel trae todas.</p>}
+              </div>
+            )}
           </details>
 
           <details open><summary className="cursor-pointer font-medium">Condición de los proveedores ({lista.length})</summary>
