@@ -17,6 +17,16 @@ export function sugerirConcepto(nombre: string, tarifa: number | null): string |
   return null;
 }
 
+/**
+ * Conceptos de la tabla general que tienen una tarifa dada (declarante o no declarante): ayuda a elegir el concepto de un impuesto de Siigo
+ * cuando solo se conoce el porcentaje (p. ej. "Servicios 2 %": vigilancia y aseo, salud IPS o construcción).
+ */
+export function candidatosPorTarifa(tablas: TablaBases[], tarifa: number | null): { id: string; concepto: string; base_uvt: number }[] {
+  if (tarifa == null || !tablas.length) return [];
+  const general = [...tablas].sort((a, b) => b.concepts.length - a.concepts.length)[0]!;
+  return general.concepts.filter((c) => c.tarifa_declarante === tarifa || c.tarifa_no_declarante === tarifa).map((c) => ({ id: c.id, concepto: c.concepto, base_uvt: c.base_uvt }));
+}
+
 const aTabla = (r: Obj): TablaBases => ({ id: r.id, year: r.year, valid_from: String(r.valid_from).slice(0, 10), valid_to: r.valid_to ? String(r.valid_to).slice(0, 10) : null, uvt: Number(r.uvt), concepts: r.concepts as ConceptoBase[], source: r.source });
 
 export async function cargarContextoRetencion(db: SupabaseClient, orgId: string): Promise<{ tablas: TablaBases[]; mapeo: MapeoRetencion }> {

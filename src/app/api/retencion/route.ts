@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { exigirRol } from "@/lib/auth";
-import { cargarContextoRetencion } from "@/lib/retencion/cargar";
+import { candidatosPorTarifa, cargarContextoRetencion } from "@/lib/retencion/cargar";
 import { baseMinima } from "@/lib/retencion/decidir";
 import { SUGERENCIA_POR_RESPONSABILIDAD } from "@/lib/retencion/tipos";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -16,7 +16,8 @@ export async function GET(req: Request) {
 
   const { tablas } = await cargarContextoRetencion(db, orgId);
   const { data: mapeo } = await db.from("retencion_mapeo").select("impuesto_id,nombre,tarifa,concepto_id").eq("org_id", orgId).order("nombre").limit(500);
-  const conceptos = [...new Map(tablas.flatMap((t) => t.concepts).map((c) => [c.id, { id: c.id, concepto: c.concepto, base_uvt: c.base_uvt }])).values()];
+  // Los nombres y bases de la lista salen de la tabla GENERAL (la de más conceptos), no de la excepción de mayo-junio que repite algunos ids.
+  const conceptos = [...new Map([...tablas].sort((a, b) => b.concepts.length - a.concepts.length).flatMap((t) => t.concepts).reverse().map((c) => [c.id, { id: c.id, concepto: c.concepto, base_uvt: c.base_uvt }] as const)).values()].reverse();
 
   const { data: conds } = await db.from("condicion_retencion").select("*").eq("org_id", orgId).limit(3000);
   const orden = { desconocido: 0, no_retenible: 1, retenible: 2 } as Record<string, number>;
@@ -30,7 +31,7 @@ export async function GET(req: Request) {
   return NextResponse.json({
     tablas: tablas.map((t) => ({ year: t.year, valid_from: t.valid_from, valid_to: t.valid_to, uvt: t.uvt, conceptos: t.concepts.length, source: t.source })),
     conceptos,
-    mapeo: (mapeo ?? []).map((m) => ({ ...m, baseMinima: m.concepto_id ? baseMinima(tablas, m.concepto_id, hoy)?.valor ?? null : null })),
+    mapeo: (mapeo ?? []).map((m) => ({ ...m, baseMinima: m.concepto_id ? baseMinima(tablas, m.concepto_id, hoy)?.valor ?? null : null, candidatos: candidatosPorTarifa(tablas, m.tarifa == null ? null : Number(m.tarifa)) })),
     resumen,
     condiciones: lista.map((c) => {
       const t: any = info.get(String(c.tercero_nit));
