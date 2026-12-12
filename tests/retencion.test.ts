@@ -160,3 +160,34 @@ describe("candidatos de concepto según el porcentaje del impuesto de Siigo", ()
     expect(candidatosPorTarifa(tablas, 4).map((c) => c.concepto).join()).not.toMatch(/suspensión/i);
   });
 });
+
+describe("aprenderCondicion: historial sin tabla vigente y tolerancia", () => {
+  const mapeo = new Map([["8983", { conceptoId: "compras_generales_declarantes", tarifa: 2.5 }]]);
+  const t2026 = { year: 2026, valid_from: "2026-01-01", valid_to: "2026-12-31", uvt: 52374, concepts: [{ id: "compras_generales_declarantes", concepto: "Compras", base_uvt: 10, tarifa_declarante: 2.5, tarifa_no_declarante: 3.5 }] } as any;
+  const ret = (fecha: string, base = 5_000_000) => ({ fecha, base, retId: "8983" });
+  const sin = (fecha: string, base: number) => ({ fecha, base, retId: null });
+
+  it("antes: compras bajo la base de 2025 sin retención contaban como omitidas; ahora se juzgan con la base de su año", () => {
+    const obs = [ret("2026-03-01"), ret("2026-04-01"), ret("2026-05-01"), sin("2025-06-06", 264_800), sin("2025-07-01", 1_000_000)];
+    const sinHistoricas = aprenderCondicion(obs, { mapeo, tablas: [t2026] });
+    expect(sinHistoricas.evidencia?.omitidasSobreBase ?? 0).toBe(0);          // sin base conocida en 2025: ni omisión ni retención debida
+    expect(sinHistoricas.evidencia?.sinBaseConocida).toBe(2);
+    const t2025 = { ...t2026, year: 2025, valid_from: "2025-01-01", valid_to: "2025-12-31", uvt: 49799, concepts: [{ ...t2026.concepts[0], base_uvt: 27 }] };
+    const conHistoricas = aprenderCondicion(obs, { mapeo, tablas: [t2026, t2025] });
+    expect(conHistoricas.evidencia?.omitidasSobreBase).toBe(0);               // 264.800 y 1.000.000 < 1.345.000
+    expect(conHistoricas.estado).toBe("retenible");
+  });
+
+  it("una omisión antigua aislada se tolera si las últimas compras sobre la base se retuvieron", () => {
+    const t2025 = { ...t2026, year: 2025, valid_from: "2025-01-01", valid_to: "2025-12-31", uvt: 49799, concepts: [{ ...t2026.concepts[0], base_uvt: 27 }] };
+    const obs = [sin("2025-08-06", 10_315_200), ...Array.from({ length: 30 }, (_, i) => ret(`2025-09-${String((i % 28) + 1).padStart(2, "0")}`))];
+    const c = aprenderCondicion(obs, { mapeo, tablas: [t2026, t2025] });
+    expect(c.estado).toBe("retenible");
+    expect(c.evidencia?.omitidasSobreBase).toBe(1);
+  });
+
+  it("una omisión reciente sí impide marcarlo retenible", () => {
+    const obs = [ret("2026-01-10"), ret("2026-02-10"), ret("2026-03-10"), sin("2026-09-10", 5_000_000)];
+    expect(aprenderCondicion(obs, { mapeo, tablas: [t2026] }).estado).toBe("desconocido");
+  });
+});
