@@ -6,7 +6,7 @@ type Datos = {
   conceptos: { id: string; concepto: string; base_uvt: number }[];
   mapeo: { impuesto_id: string; nombre: string; tarifa: number | null; concepto_id: string | null; baseMinima: number | null; candidatos?: { id: string; concepto: string; base_uvt: number }[] }[];
   resumen: { retenible: number; no_retenible: number; desconocido: number; manuales: number };
-  condiciones: { nit: string; nombre: string | null; estado: string; motivo: string | null; fuente: string; impuestoId: string | null; evidencia?: { aplicadasSobreBase?: number; omitidasSobreBase?: number; retenidasBajoBase?: number; documentos?: number; nota?: string }; responsabilidades: string[]; pista: string | null; alternativas?: string[] }[];
+  condiciones: { nit: string; nombre: string | null; estado: string; motivo: string | null; fuente: string; impuestoId: string | null; evidencia?: { aplicadasSobreBase?: number; omitidasSobreBase?: number; retenidasBajoBase?: number; retenidasBajoBaseDesde?: string; documentos?: number; nota?: string }; responsabilidades: string[]; pista: string | null; alternativas?: string[] }[];
 };
 
 const MOTIVOS: Record<string, string> = { autorretenedor: "Autorretenedor", regimen_especial: "Régimen especial (ESAL)", no_sujeto: "No sujeto / Régimen simple", gran_contribuyente: "Gran contribuyente", no_declarante: "No declarante", otro: "Otra condición" };
@@ -47,7 +47,8 @@ export function RetencionPanel({ orgId, puede }: { orgId: string; puede: boolean
   // "Poca evidencia" = historial sin suficientes compras sobre la base para decidir: no hace falta confirmarlo ahora; si aparece una
   // compra que alcance la base, la herramienta la detiene y lo pregunta en ese momento. Lo que sí pide criterio ya son los casos con
   // evidencia que se contradice (retenido unas veces y otras no, varios impuestos distintos, impuesto sin concepto).
-  const sinEvid = (c: Datos["condiciones"][number]) => c.estado === "desconocido" && c.evidencia?.nota === "Poca evidencia";
+  const sinEvid = (c: Datos["condiciones"][number]) => c.estado === "desconocido" && (c.evidencia?.nota === "Poca evidencia" ||
+    (!c.evidencia?.nota && (c.evidencia?.aplicadasSobreBase ?? 0) + (c.evidencia?.omitidasSobreBase ?? 0) + (c.evidencia?.retenidasBajoBase ?? 0) < 3));
   const criterio = (c: Datos["condiciones"][number]) => c.estado === "desconocido" && !sinEvid(c);
   const todas = d?.condiciones ?? [];
   const nCriterio = todas.filter(criterio).length, nSinEvid = todas.filter(sinEvid).length;
@@ -113,7 +114,7 @@ export function RetencionPanel({ orgId, puede }: { orgId: string; puede: boolean
                 <tr key={c.nit} className="border-t align-top">
                   <td>{c.nombre ?? ""} <span className="text-gray-400">{c.nit}</span></td>
                   <td>{c.estado}{c.motivo ? ` (${MOTIVOS[c.motivo] ?? c.motivo})` : ""} <span className="text-gray-400">· {c.fuente}</span></td>
-                  <td>{c.evidencia?.aplicadasSobreBase != null ? `${c.evidencia.aplicadasSobreBase} con retención` : ""}{c.evidencia?.omitidasSobreBase ? ` · ${c.evidencia.omitidasSobreBase} sobre la base sin retención` : ""}{c.evidencia?.retenidasBajoBase ? ` · ${c.evidencia.retenidasBajoBase} retenidas bajo la base (¿acumula el mes?)` : ""}{c.evidencia?.nota ? ` · ${c.evidencia.nota}` : ""}{c.alternativas?.length ? <div className="text-gray-600">Se le retiene con: {c.alternativas.join(" · ")}. Cada factura decide el concepto.</div> : null}</td>
+                  <td>{c.evidencia?.aplicadasSobreBase != null ? `${c.evidencia.aplicadasSobreBase} con retención` : ""}{c.evidencia?.omitidasSobreBase ? ` · ${c.evidencia.omitidasSobreBase} sobre la base sin retención` : ""}{c.evidencia?.retenidasBajoBase ? ` · ${c.evidencia.retenidasBajoBase} retenidas bajo la base${c.evidencia.retenidasBajoBaseDesde ? ` desde ${c.evidencia.retenidasBajoBaseDesde}` : ""} (¿cambió el criterio o fue un error?)` : ""}{c.evidencia?.nota ? ` · ${c.evidencia.nota}` : ""}{c.alternativas?.length ? <div className="text-gray-600">Se le retiene con: {c.alternativas.join(" · ")}. Cada factura decide el concepto.</div> : null}</td>
                   <td>{c.pista ? MOTIVOS[c.pista] : c.responsabilidades.join(", ")}{c.pista && (c.evidencia?.aplicadasSobreBase ?? 0) >= 3 && <div className="text-amber-700">⚠ Siigo lo marca así y aun así se le retuvo {c.evidencia?.aplicadasSobreBase} veces: verifique el RUT.</div>}</td>
                   <td className="space-x-1">
                     {puede && c.impuestoId && <button className="rounded border px-1" onClick={() => llamar("/api/retencion/condicion", "PUT", { orgId, nit: c.nit, estado: "retenible", impuestoId: c.impuestoId }, "Marcado como retenible")}>Retenible</button>}

@@ -88,13 +88,13 @@ export function aprenderCondicion(obs: ObsCondicion[], ctx: { mapeo: MapeoRetenc
     // alcanzaba la base MÁS ALTA de los conceptos usados (si alcanzaba la menor pero no la mayor podía ser de otro concepto: ambigua).
     // Compras de fechas sin base conocida no son ni retención debida ni omisión.
     const baseDe = (id: string, fecha: string) => { const cid = ctx.mapeo.get(id)?.conceptoId; return cid ? baseMinima(ctx.tablas, cid, fecha)?.valor ?? null : null; };
-    let aplicadas = 0, omitidas = 0, bajo = 0, sinTabla = 0, ambiguas = 0;
+    let aplicadas = 0, omitidas = 0, bajo = 0, sinTabla = 0, ambiguas = 0, bajoDesde: string | null = null;
     const sobreBase: { fecha: string; retenida: boolean }[] = [];
     for (const o of [...obs].sort((a, b) => (a.fecha < b.fecha ? -1 : 1))) {
       if (o.retId) {
         const bm = baseDe(o.retId, o.fecha);
         if (bm == null) { sinTabla++; continue; }
-        if (o.base >= bm) { aplicadas++; sobreBase.push({ fecha: o.fecha, retenida: true }); } else bajo++;
+        if (o.base >= bm) { aplicadas++; sobreBase.push({ fecha: o.fecha, retenida: true }); } else { bajo++; if (!bajoDesde || o.fecha < bajoDesde) bajoDesde = o.fecha; }
       } else {
         const bases = alternativas.map((a) => baseDe(a.impuestoId, o.fecha));
         if (bases.some((x) => x == null)) { sinTabla++; continue; }
@@ -108,7 +108,7 @@ export function aprenderCondicion(obs: ObsCondicion[], ctx: { mapeo: MapeoRetenc
     const tolerable = omitidas === 0 || (omitidas / (aplicadas + omitidas) <= 0.05 && recientesOmitidas === 0);
     const retenible = tolerable && aplicadas >= 3;
     return { estado: retenible ? "retenible" : "desconocido", motivo: null, impuestoId: idTop, conceptoId: concepto, tarifa: m?.tarifa ?? null, fuente: "historial",
-      evidencia: { aplicadasSobreBase: aplicadas, omitidasSobreBase: omitidas, retenidasBajoBase: bajo, sinBaseConocida: sinTabla, ambiguas, documentos: obs.length,
+      evidencia: { aplicadasSobreBase: aplicadas, omitidasSobreBase: omitidas, retenidasBajoBase: bajo, retenidasBajoBaseDesde: bajoDesde ?? undefined, sinBaseConocida: sinTabla, ambiguas, documentos: obs.length,
         alternativas: alternativas.length > 1 ? alternativas : undefined,
         nota: omitidas ? (retenible ? `Retenible; ${omitidas} omisión antigua tolerada (las últimas compras sobre la base se retuvieron)` : "Hubo compras sobre la base sin retención") : undefined } };
   }
