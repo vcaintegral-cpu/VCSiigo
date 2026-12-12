@@ -42,7 +42,7 @@ export type Condicion = {
   impuestoId?: string | null;
   tarifa?: number | null;
   fuente: "manual" | "historial";
-  evidencia?: { aplicadasSobreBase?: number; omitidasSobreBase?: number; retenidasBajoBase?: number; sinBaseConocida?: number; ambiguas?: number; alternativas?: AlternativaRetencion[]; documentos?: number; nota?: string };
+  evidencia?: { aplicadasSobreBase?: number; omitidasSobreBase?: number; retenidasBajoBase?: number; retenidasBajoBaseDesde?: string; sinBaseConocida?: number; ambiguas?: number; alternativas?: AlternativaRetencion[]; documentos?: number; nota?: string };
 };
 
 /** Impuesto de retefuente de Siigo → concepto de la tabla de bases. */
