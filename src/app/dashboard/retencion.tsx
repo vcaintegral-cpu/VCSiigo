@@ -15,7 +15,7 @@ const MOTIVOS: Record<string, string> = { autorretenedor: "Autorretenedor", regi
 export function RetencionPanel({ orgId, puede }: { orgId: string; puede: boolean }) {
   const [d, setD] = useState<Datos | null>(null);
   const [msg, setMsg] = useState("");
-  const [filtro, setFiltro] = useState<"desconocido" | "todos">("desconocido");
+  const [filtro, setFiltro] = useState<"criterio" | "sin_evidencia" | "todos">("criterio");
   const [imp, setImp] = useState({ year: String(new Date().getFullYear()), uvt: "", valid_from: "", valid_to: "" });
 
   const cargar = useCallback(async () => {
@@ -44,7 +44,15 @@ export function RetencionPanel({ orgId, puede }: { orgId: string; puede: boolean
     await cargar();
   }
 
-  const lista = (d?.condiciones ?? []).filter((c) => filtro === "todos" || c.estado === "desconocido");
+  // "Poca evidencia" = historial sin suficientes compras sobre la base para decidir: no hace falta confirmarlo ahora; si aparece una
+  // compra que alcance la base, la herramienta la detiene y lo pregunta en ese momento. Lo que sí pide criterio ya son los casos con
+  // evidencia que se contradice (retenido unas veces y otras no, varios impuestos distintos, impuesto sin concepto).
+  const sinEvid = (c: Datos["condiciones"][number]) => c.estado === "desconocido" && c.evidencia?.nota === "Poca evidencia";
+  const criterio = (c: Datos["condiciones"][number]) => c.estado === "desconocido" && !sinEvid(c);
+  const todas = d?.condiciones ?? [];
+  const nCriterio = todas.filter(criterio).length, nSinEvid = todas.filter(sinEvid).length;
+  const lista = todas.filter((c) => filtro === "todos" || (filtro === "criterio" ? criterio(c) : sinEvid(c)))
+    .sort((a, b) => (b.evidencia?.documentos ?? 0) - (a.evidencia?.documentos ?? 0));
   return (
     <div className="space-y-3 rounded border p-3 text-xs">
       <h3 className="text-sm font-medium">4. Retención en la fuente: bases mínimas y condición de cada proveedor</h3>
@@ -96,7 +104,8 @@ export function RetencionPanel({ orgId, puede }: { orgId: string; puede: boolean
 
           <details open><summary className="cursor-pointer font-medium">Condición de los proveedores ({lista.length})</summary>
             <div className="my-1 flex gap-2">
-              <button className={`rounded border px-2 py-1 ${filtro === "desconocido" ? "bg-gray-200" : ""}`} onClick={() => setFiltro("desconocido")}>Por confirmar</button>
+              <button className={`rounded border px-2 py-1 ${filtro === "criterio" ? "bg-gray-200" : ""}`} onClick={() => setFiltro("criterio")}>Necesitan su criterio ({nCriterio})</button>
+              <button className={`rounded border px-2 py-1 ${filtro === "sin_evidencia" ? "bg-gray-200" : ""}`} onClick={() => setFiltro("sin_evidencia")}>Sin evidencia suficiente ({nSinEvid})</button>
               <button className={`rounded border px-2 py-1 ${filtro === "todos" ? "bg-gray-200" : ""}`} onClick={() => setFiltro("todos")}>Todos</button>
             </div>
             <table className="w-full text-left"><thead><tr className="text-gray-500"><th>Proveedor</th><th>Estado</th><th>Evidencia</th><th>Pista de Siigo</th><th>Confirmar</th></tr></thead><tbody>
@@ -105,7 +114,7 @@ export function RetencionPanel({ orgId, puede }: { orgId: string; puede: boolean
                   <td>{c.nombre ?? ""} <span className="text-gray-400">{c.nit}</span></td>
                   <td>{c.estado}{c.motivo ? ` (${MOTIVOS[c.motivo] ?? c.motivo})` : ""} <span className="text-gray-400">· {c.fuente}</span></td>
                   <td>{c.evidencia?.aplicadasSobreBase != null ? `${c.evidencia.aplicadasSobreBase} con retención` : ""}{c.evidencia?.omitidasSobreBase ? ` · ${c.evidencia.omitidasSobreBase} sobre la base sin retención` : ""}{c.evidencia?.nota ? ` · ${c.evidencia.nota}` : ""}</td>
-                  <td>{c.pista ? MOTIVOS[c.pista] : c.responsabilidades.join(", ")}</td>
+                  <td>{c.pista ? MOTIVOS[c.pista] : c.responsabilidades.join(", ")}{c.pista && (c.evidencia?.aplicadasSobreBase ?? 0) >= 3 && <div className="text-amber-700">⚠ Siigo lo marca así y aun así se le retuvo {c.evidencia?.aplicadasSobreBase} veces: verifique el RUT.</div>}</td>
                   <td className="space-x-1">
                     {puede && c.impuestoId && <button className="rounded border px-1" onClick={() => llamar("/api/retencion/condicion", "PUT", { orgId, nit: c.nit, estado: "retenible", impuestoId: c.impuestoId }, "Marcado como retenible")}>Retenible</button>}
                     {puede && (

@@ -51,7 +51,7 @@ export async function POST(req: Request) {
   if (r.pendientes.length) {
     const { data: abiertas } = await db.from("excepciones").select("detalle").eq("org_id", orgId).eq("motivo", "pendiente_procesador").eq("estado", "abierta");
     const yaCufe = new Set((abiertas ?? []).map((x: any) => x.detalle?.cufe));
-    const nuevasP = r.pendientes.filter((p) => !yaCufe.has(p.cufe)).map((p) => ({ org_id: orgId, documento_id: null, motivo: "pendiente_procesador", detalle: { mensaje: p.motivo || "El procesador no pudo leer este documento", numero: p.numero, cufe: p.cufe, nit: p.nitEmisor } }));
+    const nuevasP = r.pendientes.filter((p) => !yaCufe.has(p.cufe)).map((p) => ({ org_id: orgId, documento_id: null, motivo: "pendiente_procesador", detalle: { mensaje: p.motivo || "El procesador no pudo leer este documento", motivoProcesador: p.motivo || null, numero: p.numero, cufe: p.cufe, nit: p.nitEmisor } }));
     if (nuevasP.length) await db.from("excepciones").insert(nuevasP);
   }
 

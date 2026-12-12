@@ -5,6 +5,7 @@ import { buscarCompraEnSiigo, indexarComprasSiigo, type CompraSiigo } from "./bu
 import type { UmbralRetefuente } from "../learning/retefuente";
 import { cargarCondiciones, cargarContextoRetencion } from "../retencion/cargar";
 import { compararConSiigo } from "./comparar";
+import { resolverPendientesProcesador } from "./pendientes";
 import { indiceDesdeFilas, proponerCompra } from "./proponer";
 
 const chunk = <T,>(a: T[], n: number) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
@@ -34,7 +35,7 @@ export async function proponerComprasPendientes(db: SupabaseClient, orgId: strin
 
   const docs = await leerTodo<{ id: string; propuesta: any; tercero_nit: string | null }>((a, b) =>
     db.from("documentos_causacion").select("id,propuesta,tercero_nit").eq("org_id", orgId).eq("tipo", "compra").in("estado", ["borrador", "excepcion", "listo", "ya_en_siigo"]).order("id").range(a, b));
-  if (!docs.length) return { procesados: 0, listos: 0, excepciones: 0, yaEnSiigo: 0 };
+  if (!docs.length) { await resolverPendientesProcesador(db, orgId); return { procesados: 0, listos: 0, excepciones: 0, yaEnSiigo: 0 }; }
 
   const nits = [...new Set(docs.map((d) => String(d.tercero_nit ?? "")).filter(Boolean))];
   const fechas = docs.map((d) => d.propuesta?.factura?.fecha as string | undefined).filter((f): f is string => !!f).sort();
@@ -90,5 +91,6 @@ export async function proponerComprasPendientes(db: SupabaseClient, orgId: strin
       conExcepcion++;
     } else listos++;
   }
+  await resolverPendientesProcesador(db, orgId);
   return { procesados: docs.length, listos, excepciones: conExcepcion, yaEnSiigo };
 }
