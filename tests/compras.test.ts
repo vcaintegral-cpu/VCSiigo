@@ -76,12 +76,19 @@ describe("propuesta de causación de compras", () => {
     expect(proponerCompra(entrada(factura("800111222", {}, [linea({ cantidad: 1.234 })]), h)).excepciones.map((x) => x.motivo)).toContain("cantidad_decimales");
   });
 
-  it("retefuente: se aplica si el proveedor SIEMPRE la tuvo y el neto a pagar la descuenta", () => {
-    const p = proponerCompra(entrada(factura("800333444"), historial("800333444", "51959501", 20, 8982)));
+  it("retefuente: se aplica si el umbral aprendido lo indica y el neto a pagar la descuenta", () => {
+    const umbral = new Map([["800333444", { impuestoId: "8982", tarifa: 4, umbral: 0, maxNoAplicada: null, aplicadas: 20, noAplicadas: 0, violaciones: 0, consistente: true, motivo: null }]]);
+    const p = proponerCompra({ ...entrada(factura("800333444"), historial("800333444", "51959501", 20, 8982)), umbralesRetefuente: umbral });
     expect(p.estado).toBe("listo");
     expect(p.payload!.items[0].taxes).toEqual([{ id: 8977 }, { id: 8982 }]);
     expect(p.totalNeto).toBe(115000); // 100000 + 19000 − 4000
     expect(p.payload!.payments[0].value).toBe(115000);
+  });
+
+  it("sin umbral aprendido, la retefuente NUNCA se aplica sola aunque el proveedor la haya tenido siempre", () => {
+    const p = proponerCompra(entrada(factura("800333444"), historial("800333444", "51959501", 20, 8982)));
+    expect(p.estado).toBe("excepcion");
+    expect(p.payload).toBeNull();
   });
 
   it("retefuente con poca evidencia → se pide confirmar, no se aplica sola", () => {
@@ -123,5 +130,28 @@ describe("modo sombra con datos reales: comparar con lo ya registrado en Siigo",
     const p = proponerCompra(entrada(factura("800111222"), h));
     const c = compararConSiigo(p.lineas, p.retefuenteId, false, real("51959501", 100000, [{ id: 8982, type: "Retefuente" }]));
     expect(c.diferencias.join()).toMatch(/retefuente/i);
+  });
+});
+
+import { curvaUmbrales } from "../src/lib/compras/comparar";
+describe("curva de umbrales con datos reales", () => {
+  const doc = (conf: number, evid: number, resultado: "coincide" | "difiere", ex: string[] = ["baja_confianza"]) => ({ excepciones: ex.map((motivo) => ({ motivo })), lineas: [{ cuentaSugerida: "5195", confianzaSugerida: conf, evidenciaSugerida: evid }], resultado });
+  it("cuenta las que pasarían y cuántas quedarían mal en cada umbral", () => {
+    const c = curvaUmbrales([doc(0.95, 20, "coincide", []), doc(0.85, 8, "coincide"), doc(0.75, 6, "difiere"), doc(0.6, 3, "coincide"), doc(0.95, 20, "coincide", ["retefuente_posible"])], [0.7, 0.8, 0.9]);
+    expect(c.find((x) => x.umbral === 0.9)).toMatchObject({ pasan: 1, correctas: 1, equivocadas: 0 });
+    expect(c.find((x) => x.umbral === 0.8)).toMatchObject({ pasan: 2, correctas: 2, equivocadas: 0 });
+    expect(c.find((x) => x.umbral === 0.7)).toMatchObject({ pasan: 3, correctas: 2, equivocadas: 1 }); // la de 0,75 difiere: baja el umbral y aparece el error
+  });
+  it("cualquier excepción distinta de la confianza detiene la compra a cualquier umbral", () => {
+    expect(curvaUmbrales([doc(0.99, 50, "coincide", ["tercero_inexistente"])], [0.5])[0]!.pasan).toBe(0);
+  });
+});
+
+describe("retefuente sin evidencia suficiente: ya no calla", () => {
+  it("un proveedor que la tuvo alguna vez pero con poca evidencia → 'retefuente_posible'", () => {
+    const h = historial("800777888", "51959501", 20, 8982).map((d, i) => (i < 17 ? { ...d, items: [{ ...d.items[0], taxes: [d.items[0].taxes[0]] }] } : d)); // 3 de 20 con retefuente
+    const p = proponerCompra(entrada(factura("800777888"), h));
+    expect(p.excepciones.map((x) => x.motivo).some((m) => m.startsWith("retefuente_"))).toBe(true);
+    expect(p.estado).toBe("excepcion");
   });
 });

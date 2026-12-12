@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { exigirRol } from "@/lib/auth";
+import { curvaUmbrales } from "@/lib/compras/comparar";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 /** Resumen de compras cargadas (modo sombra), excepciones abiertas y avisos de notas crédito. GET ?orgId= */
@@ -30,6 +31,11 @@ export async function GET(req: Request) {
   const fila = (x: any) => ({ numero: x.f?.numeroCompleto, proveedor: x.f?.emisorNombre ?? x.tercero_nit, nit: x.tercero_nit, fecha: x.fecha, total: x.total, por: x.m?.por ?? null, resultado: x.c?.resultado ?? null });
   const yaLista = (lst ?? []).filter((x: any) => x.estado === "ya_en_siigo").map(fila);
   const noEncontradas = (lst ?? []).filter((x: any) => x.estado !== "ya_en_siigo").map((x: any) => ({ ...fila(x), estado: x.estado }));
+  // Curva de umbrales con datos reales del mes (compras ya registradas en Siigo)
+  const { data: rc } = await db.from("documentos_causacion").select("l:propuesta->resultado->lineas,e:propuesta->resultado->excepciones,c:propuesta->resultado->comparacion->resultado").eq("org_id", orgId).eq("tipo", "compra").eq("estado", "ya_en_siigo").limit(2000);
+  const curva = curvaUmbrales((rc ?? []).map((x: any) => ({ lineas: x.l ?? [], excepciones: x.e ?? [], resultado: x.c ?? null })));
+  const { count: nUmbrales } = await db.from("retefuente_umbrales").select("tercero_nit", { count: "exact", head: true }).eq("org_id", orgId);
+  const { count: nUmbralesOk } = await db.from("retefuente_umbrales").select("tercero_nit", { count: "exact", head: true }).eq("org_id", orgId).eq("consistente", true);
   const { data: motivos } = await db.from("excepciones").select("motivo").eq("org_id", orgId).eq("estado", "abierta").neq("motivo", "nota_credito").limit(5000);
   const porMotivo: Record<string, number> = {};
   for (const m of motivos ?? []) porMotivo[m.motivo] = (porMotivo[m.motivo] ?? 0) + 1;
@@ -45,6 +51,8 @@ export async function GET(req: Request) {
     yaEnSiigo: { ...yaEnSiigo, porNumero: yaLista.filter((x) => x.por === "numero").length, porValor: yaLista.filter((x) => x.por === "valor").length },
     yaEnSiigoLista: yaLista.slice(0, 150),
     noEncontradasEnSiigo: noEncontradas.slice(0, 150),
+    curva,
+    umbralesRetefuente: { total: nUmbrales ?? 0, consistentes: nUmbralesOk ?? 0 },
     porMotivo,
     excepciones: (ex ?? []).map((e) => ({ id: e.id, motivo: e.motivo, mensaje: e.detalle?.mensaje, lineaNro: e.detalle?.lineaNro, opciones: e.opciones, doc: e.documento_id ? info.get(e.documento_id) : { numero: e.detalle?.numero, nit: e.detalle?.nit } })),
     avisosNotasCredito: (nc ?? []).map((n) => n.detalle),

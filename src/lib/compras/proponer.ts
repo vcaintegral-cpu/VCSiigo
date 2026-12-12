@@ -10,6 +10,8 @@ import { normalizarConcepto } from "../learning/puc";
 import type { LineaContable, ReglaCalculada } from "../learning/types";
 import { validarFacturaRecibida, type FacturaRecibida } from "../ingesta/recibidos";
 import type { UmbralRetefuente } from "../learning/retefuente";
+import { decidirRetencion } from "../retencion/decidir";
+import { MOTIVO_LABEL, SUGERENCIA_POR_RESPONSABILIDAD, type Condicion, type MapeoRetencion, type TablaBases } from "../retencion/tipos";
 import { normalizeInvoiceNumber, round2 } from "../util/parse";
 
 /** Clave para detectar duplicados: proveedor + prefijo y número de su factura, sin separadores (FE-1234 = FE1234). */
@@ -38,9 +40,15 @@ export type EntradaPropuesta = {
   yaEnSiigoExterno?: boolean;
   /** Cuándo se aplica la retefuente de cada proveedor según su base (aprendido del historial). */
   umbralesRetefuente?: Map<string, UmbralRetefuente>;
+  /** Condición tributaria del proveedor (¿se le puede retener?), tablas de bases mínimas y mapeo impuesto→concepto. */
+  condiciones?: Map<string, Condicion>;
+  tablasBases?: TablaBases[];
+  mapeoRetencion?: MapeoRetencion;
+  /** Responsabilidades fiscales del proveedor en Siigo (O-13, O-15, O-47...): solo se muestran como pista. */
+  responsabilidades?: Map<string, string[]>;
 };
 
-export type LineaPropuesta = { nro: number; descripcion: string; cuenta: string | null; confianzaCuenta: number | null; /** mejor cuenta aprendida aunque no supere el umbral (para medir en modo sombra) */ cuentaSugerida: string | null; iva: { id: string; tarifa: number } | null; base: number };
+export type LineaPropuesta = { nro: number; descripcion: string; cuenta: string | null; confianzaCuenta: number | null; /** mejor cuenta aprendida aunque no supere el umbral (para medir en modo sombra) */ cuentaSugerida: string | null; confianzaSugerida: number | null; evidenciaSugerida: number | null; iva: { id: string; tarifa: number } | null; base: number };
 export type Propuesta = {
   /** "ya_en_siigo": el proveedor + prefijo/número ya está registrado en Siigo; no es una excepción, es material de comparación. */
   estado: "listo" | "excepcion" | "ya_en_siigo";
@@ -94,7 +102,7 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
     const lc = { terceroNit: f.emisorNit, tipoDocumento: "compra", rol: "gasto_costo", concepto, cuenta: "", naturaleza: "D", valor: base, fecha: f.fecha, tarifa: null, impuestoId: null, cuentaBase: "", productoCodigo: "", centroCosto: null } as LineaContable;
     const pred = predecirCuenta(indice, lc);
     const cands = candidatasCuenta(indice, f.emisorNit, concepto);
-    let cuenta: string | null = null, confCuenta: number | null = null, cuentaSug: string | null = null, confSug: number | null = null;
+    let cuenta: string | null = null, confCuenta: number | null = null, cuentaSug: string | null = null, confSug: number | null = null, evidSug: number | null = null;
     if (!pred) {
       // Un proveedor con impuestos aprendidos pero sin cuentas compra PRODUCTOS (inventario): la línea de Siigo es de tipo Product, no Account.
       const esDeProductos = (indice.get(`${f.emisorNit}|compra|iva`) ?? []).length > 0;
@@ -103,8 +111,8 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
         : { motivo: "sin_precedente", lineaNro: l.nro, mensaje: `Sin historial de cuentas para ${f.emisorNit}`, opciones: cands });
     }
     else {
-      cuentaSug = pred.valor; confSug = pred.confianza;
       const evid = cands.find((c) => c.valor === pred.valor)?.evidencia ?? 0;
+      cuentaSug = pred.valor; confSug = pred.confianza; evidSug = evid;
       if (pred.confianza < config.umbralConfianza || evid < config.minEvidencia) {
         ex.push({ motivo: "baja_confianza", lineaNro: l.nro, mensaje: `Cuenta ${pred.valor} con confianza ${pred.confianza} y ${evid} observaciones`, opciones: cands });
       } else if (e.puc && !e.puc.get(pred.valor)?.transaccional) {
@@ -125,17 +133,28 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
         if (Math.abs(ivaCalc - l.iva) > 1) ex.push({ motivo: "iva_difiere", lineaNro: l.nro, mensaje: `IVA calculado ${ivaCalc} vs documento ${l.iva}` });
       }
     }
-    lineas.push({ nro: l.nro, descripcion: l.descripcion, cuenta, confianzaCuenta: confCuenta, cuentaSugerida: cuentaSug, iva, base });
-    void confSug;
+    lineas.push({ nro: l.nro, descripcion: l.descripcion, cuenta, confianzaCuenta: confCuenta, cuentaSugerida: cuentaSug, confianzaSugerida: confSug, evidenciaSugerida: evidSug, iva, base });
     sumaBase += base; sumaIva += ivaCalc;
   }
   sumaBase = round2(sumaBase); sumaIva = round2(sumaIva);
   if (Math.abs(round2(sumaBase + sumaIva) - f.total) > 1 && f.inc === 0) ex.push({ motivo: "total_no_cuadra", mensaje: `Base + IVA = ${round2(sumaBase + sumaIva)} y el total del documento dice ${f.total}` });
 
   // 3) Retefuente. Primero la regla por BASE aprendida del proveedor; si no hay evidencia suficiente, el precedente simple.
-  let retId: string | null = null, retTarifa = 0, retConf = 1;
+  let retId: string | null = null, retTarifa = 0;
+  const retConf = 1;
   const u = e.umbralesRetefuente?.get(f.emisorNit);
-  if (u) {
+  const cond = e.condiciones?.get(f.emisorNit);
+  const pista = (() => {
+    const m = (e.responsabilidades?.get(f.emisorNit) ?? []).map((c) => SUGERENCIA_POR_RESPONSABILIDAD[c]).filter(Boolean);
+    return m.length ? ` Pista: en Siigo figura como ${[...new Set(m)].map((x) => MOTIVO_LABEL[x!]).join(", ")} (suele no retenerse).` : "";
+  })();
+  const tienePrecedenteRet = (indice.get(`${f.emisorNit}|compra|retefuente`) ?? []).length > 0;
+  if (e.tablasBases?.length && (cond || tienePrecedenteRet || u)) {
+    // Manda la CONDICIÓN del proveedor y la base mínima de la tabla vigente en la fecha de la factura.
+    const dec = decidirRetencion({ condicion: cond, mapeo: e.mapeoRetencion ?? new Map(), tablas: e.tablasBases, base: sumaBase, fecha: f.fecha, umbralAprendido: u });
+    if (dec.accion === "aplicar") { retId = dec.impuestoId; retTarifa = dec.tarifa; }
+    else if (dec.accion === "excepcion") ex.push({ motivo: dec.motivo, mensaje: dec.mensaje + pista, opciones: dec.opcion ? [{ valor: dec.opcion.impuestoId, confianza: 0.5, evidencia: 0 }] : undefined });
+  } else if (u) {
     if (!u.consistente) ex.push({ motivo: "retefuente_inconsistente", mensaje: `El historial de retefuente de este proveedor se contradice (${u.motivo})`, opciones: [{ valor: u.impuestoId, confianza: 0, evidencia: u.aplicadas }] });
     else if (sumaBase >= u.umbral) {
       if (u.tarifa == null) ex.push({ motivo: "retefuente_sin_tarifa", mensaje: `Falta la tarifa del impuesto ${u.impuestoId}` });
@@ -145,9 +164,14 @@ export function proponerCompra(e: EntradaPropuesta): Propuesta {
   } else {
     const reglasRet = (indice.get(`${f.emisorNit}|compra|retefuente`) ?? []).filter((r) => r.concepto === "" && r.impuestoId !== "");
     const mejorRet = [...reglasRet].sort((a, b) => b.confianza - a.confianza)[0];
+    // Sin umbral aprendido NUNCA se aplica sola: la confianza de esta regla mide qué impuesto se usó CUANDO se aplicó,
+    // no con qué frecuencia se aplicó (un proveedor con 20 retenciones y 40 facturas sin ella parecería "siempre").
     if (mejorRet) {
-      if (mejorRet.confianza >= config.umbralConfianza && mejorRet.evidenciaN >= config.minEvidencia) { retId = mejorRet.impuestoId; retTarifa = mejorRet.tarifa ?? 0; retConf = mejorRet.confianza; }
-      else if (mejorRet.confianza >= 0.5) ex.push({ motivo: "retefuente_por_confirmar", mensaje: `Este proveedor suele llevar retefuente (impuesto ${mejorRet.impuestoId}, ${mejorRet.tarifa ?? "?"} %) pero la confianza es ${mejorRet.confianza}`, opciones: [{ valor: mejorRet.impuestoId, confianza: mejorRet.confianza, evidencia: mejorRet.evidenciaN }] });
+      ex.push({
+        motivo: mejorRet.confianza >= 0.5 ? "retefuente_por_confirmar" : "retefuente_posible",
+        mensaje: `Este proveedor ha tenido retefuente (impuesto ${mejorRet.impuestoId}, ${mejorRet.tarifa ?? "?"} %) y no hay evidencia suficiente de cuándo se aplica (¿falta reconstruir las reglas?)`,
+        opciones: [{ valor: mejorRet.impuestoId, confianza: mejorRet.confianza, evidencia: mejorRet.evidenciaN }],
+      });
     }
   }
   const retefuente = retId ? round2((sumaBase * retTarifa) / 100) : 0;
